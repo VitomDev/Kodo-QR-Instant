@@ -42,11 +42,9 @@ add_library(kodocore STATIC
     src/core/text.cpp
 )
 target_include_directories(kodocore PUBLIC src)
-# Windows' own ICU, loaded only for links with international names.
-target_link_options(kodocore INTERFACE /DELAYLOAD:icuuc.dll)
 # ZXing's internal headers (the QR writer) are included as system headers.
 target_include_directories(kodocore SYSTEM PRIVATE ${KODO_ZXING_SOURCE}/core/src)
-target_link_libraries(kodocore PUBLIC user32 advapi32 shell32 ole32 shlwapi windowscodecs normaliz icuuc delayimp PRIVATE ZXing::ZXing)
+target_link_libraries(kodocore PUBLIC user32 advapi32 shell32 ole32 shlwapi windowscodecs normaliz PRIVATE ZXing::ZXing)
 
 add_executable(Kodo WIN32
     src/app/camera_window.cpp

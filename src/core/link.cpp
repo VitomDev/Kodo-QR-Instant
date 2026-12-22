@@ -12,6 +12,7 @@
 #include <cwctype>
 #include <optional>
 #include <set>
+#include <type_traits>
 #include <vector>
 
 namespace kodo {
@@ -38,28 +39,54 @@ std::wstring Normalize(NORM_FORM form, const std::wstring& text) {
 }
 
 // ICU, the library browsers use for this too (UTS #46), comes with Windows.
-const UIDNA* Idna() {
-    static const UIDNA* idna = [] {
-        UErrorCode error = U_ZERO_ERROR;
-        return uidna_openUTS46(UIDNA_CHECK_BIDI | UIDNA_CHECK_CONTEXTJ | UIDNA_NONTRANSITIONAL_TO_ASCII | UIDNA_NONTRANSITIONAL_TO_UNICODE,
-                               &error);
+// Loaded only for links with international names, and only from System32:
+// never a file with that name next to Kodo.
+struct Icu {
+    decltype(&uidna_openUTS46) open = nullptr;
+    decltype(&uidna_nameToASCII) toAscii = nullptr;
+    decltype(&uidna_nameToUnicode) toUnicode = nullptr;
+    decltype(&u_charType) charType = nullptr;
+    decltype(&u_hasBinaryProperty) hasProperty = nullptr;
+    decltype(&uscript_getScript) script = nullptr;
+    const UIDNA* idna = nullptr;
+};
+
+// nullptr when Windows doesn't have it, or not all of it.
+const Icu* LoadedIcu() {
+    static const Icu icu = [] {
+        Icu loaded;
+        const HMODULE module = LoadLibraryExW(L"icuuc.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
+        if (!module) return loaded;
+        const auto find = [module](auto& function, const char* name) {
+            function = reinterpret_cast<std::remove_reference_t<decltype(function)>>(reinterpret_cast<void*>(GetProcAddress(module, name)));
+            return function != nullptr;
+        };
+        if (find(loaded.open, "uidna_openUTS46") && find(loaded.toAscii, "uidna_nameToASCII") && find(loaded.toUnicode, "uidna_nameToUnicode") &&
+            find(loaded.charType, "u_charType") && find(loaded.hasProperty, "u_hasBinaryProperty") && find(loaded.script, "uscript_getScript")) {
+            UErrorCode error = U_ZERO_ERROR;
+            loaded.idna = loaded.open(
+                UIDNA_CHECK_BIDI | UIDNA_CHECK_CONTEXTJ | UIDNA_NONTRANSITIONAL_TO_ASCII | UIDNA_NONTRANSITIONAL_TO_UNICODE, &error);
+            if (U_FAILURE(error)) loaded.idna = nullptr;
+        }
+        return loaded;
     }();
-    return idna;
+    return icu.idna ? &icu : nullptr;
 }
 
-// "MÜNCHEN.de" to "xn--mnchen-3ya.de", or back with uidna_nameToUnicode:
-// full-width letters and dots become plain ones, upper case lower, and
-// invisible characters go. Nothing for a name browsers refuse.
-std::optional<std::wstring> ConvertHost(const std::wstring& host, decltype(&uidna_nameToASCII) convert) {
+// "MÜNCHEN.de" to "xn--mnchen-3ya.de", or back with toUnicode: full-width
+// letters and dots become plain ones, upper case lower, and invisible
+// characters go. Nothing for a name browsers refuse, or without ICU.
+std::optional<std::wstring> ConvertHost(const std::wstring& host, decltype(Icu::toAscii) Icu::*direction) {
     // Browsers let these be.
     constexpr uint32_t kAccepted = UIDNA_ERROR_EMPTY_LABEL | UIDNA_ERROR_LABEL_TOO_LONG | UIDNA_ERROR_DOMAIN_NAME_TOO_LONG |
                                    UIDNA_ERROR_LEADING_HYPHEN | UIDNA_ERROR_TRAILING_HYPHEN | UIDNA_ERROR_HYPHEN_3_4;
-    if (!Idna() || host.size() > 4000) return std::nullopt;
+    const Icu* icu = LoadedIcu();
+    if (!icu || host.size() > 4000) return std::nullopt;
     std::wstring result(host.size() * 8 + 64, L'\0');
     UIDNAInfo info = UIDNA_INFO_INITIALIZER;
     UErrorCode error = U_ZERO_ERROR;
-    const int32_t size = convert(Idna(), reinterpret_cast<const UChar*>(host.data()), static_cast<int32_t>(host.size()),
-                                 reinterpret_cast<UChar*>(result.data()), static_cast<int32_t>(result.size()), &info, &error);
+    const int32_t size = (icu->*direction)(icu->idna, reinterpret_cast<const UChar*>(host.data()), static_cast<int32_t>(host.size()),
+                                                reinterpret_cast<UChar*>(result.data()), static_cast<int32_t>(result.size()), &info, &error);
     if (U_FAILURE(error) || size < 0 || size > static_cast<int32_t>(result.size()) || (info.errors & ~kAccepted) != 0) return std::nullopt;
     result.resize(static_cast<size_t>(size));
     return result;
@@ -68,9 +95,9 @@ std::optional<std::wstring> ConvertHost(const std::wstring& host, decltype(&uidn
 // Whether a label written as "xn--..." stands for a proper name. Browsers
 // differ on those that don't.
 bool IsProperCode(const std::wstring& label) {
-    const auto name = ConvertHost(label, uidna_nameToUnicode);
+    const auto name = ConvertHost(label, &Icu::toUnicode);
     if (!name || name->empty() || IsAsciiText(*name)) return false;
-    return ConvertHost(*name, uidna_nameToASCII) == label;
+    return ConvertHost(*name, &Icu::toAscii) == label;
 }
 
 bool IsForbidden(wchar_t c) { return c <= 0x20 || c == 0x7F || (c < 0x80 && wcschr(L"#/:<>?@[\\]^|%", c) != nullptr); }
@@ -189,9 +216,9 @@ bool IsUsualMark(const std::wstring& label, size_t i) {
 }
 
 // ☕ or 👍, but not those that look like a letter or a dash.
-bool IsPicture(uint32_t c) {
+bool IsPicture(const Icu& icu, uint32_t c) {
     return c >= 0x2600 && c != 0x3030 && c != 0x303D && (c < 0x2795 || c > 0x2797) && (c < 0x1F100 || c > 0x1F1E5) &&
-           (u_hasBinaryProperty(static_cast<UChar32>(c), UCHAR_EMOJI) || u_hasBinaryProperty(static_cast<UChar32>(c), UCHAR_EMOJI_MODIFIER));
+           (icu.hasProperty(static_cast<UChar32>(c), UCHAR_EMOJI) || icu.hasProperty(static_cast<UChar32>(c), UCHAR_EMOJI_MODIFIER));
 }
 
 // Whether a label (in its own letters) could be taken for another one. A name
@@ -199,6 +226,8 @@ bool IsPicture(uint32_t c) {
 bool IsMisleading(const std::wstring& label, bool first, bool internationalTld) {
     if (IsAsciiText(label)) return false;
     if (HasFalseEnd(label, first)) return true;
+    const Icu* icu = LoadedIcu();
+    if (!icu) return true;
     bool latin = false, eastAsian = false;
     std::set<UScriptCode> others;
     for (size_t i = 0; i < label.size(); ++i) {
@@ -210,14 +239,14 @@ bool IsMisleading(const std::wstring& label, bool first, bool internationalTld) 
         }
         if (IsPhonetic(c)) return true;
         if (c >= 0x0300 && c <= 0x036F) return true;  // marks that make no letter of their own
-        if (c >= 0x80 && !IsUsualMark(label, at) && !IsPicture(c)) {
+        if (c >= 0x80 && !IsUsualMark(label, at) && !IsPicture(*icu, c)) {
             // Symbols, some of which look like a slash or a dot, and marks
             // that aren't letters.
             constexpr uint32_t kLetters = U_GC_LU_MASK | U_GC_LL_MASK | U_GC_LT_MASK | U_GC_LO_MASK | U_GC_LM_MASK | U_GC_M_MASK | U_GC_ND_MASK;
-            if (!(U_MASK(u_charType(static_cast<UChar32>(c))) & kLetters) || (c >= 0x02B0 && c <= 0x02FF)) return true;
+            if (!(U_MASK(icu->charType(static_cast<UChar32>(c))) & kLetters) || (c >= 0x02B0 && c <= 0x02FF)) return true;
         }
         UErrorCode error = U_ZERO_ERROR;
-        switch (const UScriptCode script = uscript_getScript(static_cast<UChar32>(c), &error)) {
+        switch (const UScriptCode script = icu->script(static_cast<UChar32>(c), &error)) {
             case USCRIPT_COMMON: case USCRIPT_INHERITED: break;
             case USCRIPT_LATIN: latin = true; break;
             case USCRIPT_HAN: case USCRIPT_HIRAGANA: case USCRIPT_KATAKANA: case USCRIPT_HANGUL: case USCRIPT_BOPOMOFO: eastAsian = true; break;
@@ -286,6 +315,7 @@ struct Target {
     bool userInfo = false;    // something before an @
     bool disguised = false;   // written so that people read another place
     bool misleading = false;  // look-alike letters
+    bool uncertain = false;   // letters Kodo can't tell how browsers read
 };
 
 Target ParseTarget(std::wstring_view link) {
@@ -341,8 +371,14 @@ Target ParseTarget(std::wstring_view link) {
         for (const auto& label : SplitLabels(host)) {
             if (label.starts_with(L"xn--") && !IsProperCode(label)) target.misleading = true;
         }
+    } else if (!LoadedIcu()) {
+        // As it is written: there is no telling what browsers make of it.
+        if (std::any_of(host.begin(), host.end(), IsForbidden)) return target;
+        target.uncertain = true;
+        target.host = host;
+        return target;
     } else {
-        auto name = ConvertHost(host, uidna_nameToASCII);
+        auto name = ConvertHost(host, &Icu::toAscii);
         if (!name) return target;
         host = std::move(*name);
     }
@@ -351,7 +387,7 @@ Target ParseTarget(std::wstring_view link) {
 
     std::wstring readable = host;
     if (host.find(L"xn--") != std::wstring::npos && !target.misleading) {
-        auto name = ConvertHost(host, uidna_nameToUnicode);
+        auto name = ConvertHost(host, &Icu::toUnicode);
         if (!name) return target;
         readable = std::move(*name);
     }
@@ -397,6 +433,9 @@ std::wstring LinkWarning(std::wstring_view link) {
     const Target target = ParseTarget(link);
     const std::wstring& host = target.host;
     if (host.empty()) return L"The address is not a valid one: it may be damaged, or made to look like another site.";
+    if (target.uncertain) {
+        return L"The address has letters this version of Windows doesn't know, so Kodo can't tell for sure which site it opens. It reads " + host + L".";
+    }
     if (target.userInfo) return L"The address hides its real destination after an @: it goes to " + host + L".";
     if (target.disguised) return L"The address is written in a way that hides its real destination: it goes to " + host + L".";
     if (target.misleading) {
