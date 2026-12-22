@@ -550,16 +550,15 @@ TEST(LinksAreReadAsBrowsersDo) {
         {L"https://paypal.com\u4E36login.evil.example/", L"paypal.xn--comlogin-yf0m.evil.example", L"look-alike letters"},
         {L"https://apple.com\u3033login.evil.example/", nullptr, L"look-alike letters"},
         {L"https://paypal\u30FBcom.evil.example/", L"xn--paypalcom-gl5h.evil.example", L"look-alike letters"},
-        // Invisible letters: some versions of Windows refuse them, others and
-        // browsers leave them out.
-        {L"https://google.com\u3164login.evil.example/", nullptr, nullptr},
-        {L"https://google.com\u1160login.evil.example/", nullptr, nullptr},
-        {L"https://google.com\u115Flogin.evil.example/", nullptr, nullptr},
-        {L"https://google.com\uFFA0login.evil.example/", nullptr, nullptr},
+        // Invisible letters.
+        {L"https://google.com\u3164login.evil.example/", L"google.comlogin.evil.example", L"goes to google.comlogin.evil.example."},
+        {L"https://google.com\u1160login.evil.example/", L"google.comlogin.evil.example", L"goes to google.comlogin.evil.example."},
+        {L"https://google.com\u115Flogin.evil.example/", L"google.comlogin.evil.example", L"goes to google.comlogin.evil.example."},
+        {L"https://google.com\uFFA0login.evil.example/", L"google.comlogin.evil.example", L"goes to google.comlogin.evil.example."},
         {L"https://google\U000E0100.com/", L"google.com", L"goes to google.com."},
         {L"https://google\U000E01EF.com/", L"google.com", L"goes to google.com."},
-        {L"https://google\U0001D173.com/", nullptr, nullptr},
-        {L"https://google\U0001D17A.com/", nullptr, nullptr},
+        {L"https://google\U0001D173.com/", L"google.com", L"goes to google.com."},
+        {L"https://google\U0001D17A.com/", L"google.com", L"goes to google.com."},
         // Mapped as browsers do.
         {L"https://\u0130stanbul.com.tr/", L"xn--istanbul-o0e.com.tr", L"look-alike letters"},
         {L"https://STRA\u1E9EE.de/", L"stra\u00DFe.de", L""},
@@ -567,7 +566,18 @@ TEST(LinksAreReadAsBrowsersDo) {
         {L"https://[]/", L"", L"not a valid one"},
         {L"https://paypal\u05D5.com/", L"", L"not a valid one"},
         {L"https://1\u05D0*.com/", L"", L"not a valid one"},
-        {L"https://\u0378.com/", L"", L"not a valid one"},
+        // Letters newer than the ICU of some versions of Windows, or that it
+        // reads in another way.
+        {L"https://\u0413\u04C0\u0430\u043B\u0433\u04C0\u0430\u0439.com/", L"\u0433\u04CF\u0430\u043B\u0433\u04CF\u0430\u0439.com", L""},
+        {L"https://\u10A0\u10A1.com/", L"\u2D00\u2D01.com", L""},
+        {L"https://\u0378.com/", L"\uFFFD.com", L"can't tell for sure which site it opens. It reads \uFFFD.com."},
+        {L"https://paypal.com\u0378\uFF0E\uFF45vil.example/", L"paypal.com\uFFFD.evil.example", L"can't tell for sure"},
+        {L"https://\U0002F868.com/", nullptr, nullptr},
+        {L"https://paypal.com@\u0378.example/", L"\uFFFD.example", L"can't tell for sure"},
+        {L"https://\u0378\uFF0Fpaypal.com/", L"", L"not a valid one"},
+        {L"https://\u0378\u202E.com/", L"", L"not a valid one"},
+        {L"https://\uE000.com/", L"", L"not a valid one"},
+        {L"https://\uFDD0.com/", L"", L"not a valid one"},
         {L"https://user@p\u0430ypal.com/", L"xn--pypal-4ve.com", L"goes to xn--pypal-4ve.com."},
     };
     for (const Case& item : kCases) {

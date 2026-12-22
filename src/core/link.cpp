@@ -92,6 +92,59 @@ std::optional<std::wstring> ConvertHost(const std::wstring& host, decltype(Icu::
     return result;
 }
 
+// Letters whose reading changed in Unicode 15.1 and 16: browsers follow it and
+// the ICU of a Windows not that new refuses them.
+std::wstring UpdateReading(const std::wstring& host) {
+    std::wstring result;
+    for (size_t i = 0; i < host.size(); ++i) {
+        wchar_t c = host[i];
+        if (c >= 0x10A0 && c <= 0x10C5) c += 0x1C60;  // Georgian capitals
+        if (c == 0x04C0) c = 0x04CF;                  // Ӏ, in Chechen and other languages of the Caucasus
+        if (c == 0x2132) c = 0x214E;
+        if (c == 0x2183) c = 0x2184;
+        // Now left out: they are invisible.
+        if (c == 0x115F || c == 0x1160 || c == 0x17B4 || c == 0x17B5 || c == 0x180E || (c >= 0x2061 && c <= 0x2063) ||
+            (c >= 0x206A && c <= 0x206F) || c == 0x3164 || c == 0xFFA0) {
+            continue;
+        }
+        if (c == 0xD834 && i + 1 < host.size() && host[i + 1] >= 0xDD73 && host[i + 1] <= 0xDD7A) {
+            ++i;  // U+1D173 to U+1D17A
+            continue;
+        }
+        result += c;
+    }
+    return result;
+}
+
+// The host as far as it can be read, with \uFFFD for each letter ICU doesn't
+// know. Nothing when it has none and is refused for something else.
+std::optional<std::wstring> ReadInPart(const std::wstring& host) {
+    const Icu* icu = LoadedIcu();
+    if (!icu || host.size() > 4000) return std::nullopt;
+    std::ptrdiff_t unknown = 0;
+    for (size_t i = 0; i < host.size(); ++i) {
+        uint32_t c = host[i];
+        if (IS_HIGH_SURROGATE(host[i]) && i + 1 < host.size() && IS_LOW_SURROGATE(host[i + 1])) {
+            ++i;
+            c = 0x10000 + ((c - 0xD800) << 10) + (host[i] - 0xDC00);
+        }
+        const bool neverLetter = (c & 0xFFFE) == 0xFFFE || (c >= 0xFDD0 && c <= 0xFDEF);
+        // Not defined when this ICU was made, or refused by it and not by newer ones.
+        const bool refused = c == 0x1806 || c == 0x2F868 || c == 0x2F874 || c == 0x2F91F || c == 0x2F95F || c == 0x2F9BF;
+        if (refused || (icu->charType(static_cast<UChar32>(c)) == U_UNASSIGNED && !neverLetter)) ++unknown;
+    }
+    if (unknown == 0) return std::nullopt;
+    std::wstring result(host.size() * 8 + 64, L'\0');
+    UIDNAInfo info = UIDNA_INFO_INITIALIZER;
+    UErrorCode error = U_ZERO_ERROR;
+    const int32_t size = icu->toUnicode(icu->idna, reinterpret_cast<const UChar*>(host.data()), static_cast<int32_t>(host.size()),
+                                        reinterpret_cast<UChar*>(result.data()), static_cast<int32_t>(result.size()), &info, &error);
+    if (U_FAILURE(error) || size < 0 || size > static_cast<int32_t>(result.size())) return std::nullopt;
+    result.resize(static_cast<size_t>(size));
+    if (std::count(result.begin(), result.end(), L'\uFFFD') != unknown) return std::nullopt;
+    return result;
+}
+
 // Whether a label written as "xn--..." stands for a proper name. Browsers
 // differ on those that don't.
 bool IsProperCode(const std::wstring& label) {
@@ -378,8 +431,15 @@ Target ParseTarget(std::wstring_view link) {
         target.host = host;
         return target;
     } else {
+        host = UpdateReading(host);
         auto name = ConvertHost(host, &Icu::toAscii);
-        if (!name) return target;
+        if (!name) {
+            const auto part = ReadInPart(host);
+            if (!part || std::any_of(part->begin(), part->end(), IsForbidden)) return target;
+            target.uncertain = true;
+            target.host = *part;
+            return target;
+        }
         host = std::move(*name);
     }
     if (host.ends_with(L'.')) host.pop_back();
