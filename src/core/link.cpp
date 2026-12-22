@@ -218,7 +218,10 @@ bool AllLookLatin(const std::wstring& label) {
     return std::all_of(label.begin(), label.end(), [](wchar_t c) { return c < 0x80 || wcschr(kLookalikes, c) != nullptr; });
 }
 
-bool IsLetterOrDigit(wchar_t c) { return c < 0x80 && std::iswalnum(c); }
+// Latin ones, with accents too.
+bool IsLetterOrDigit(wchar_t c) {
+    return c < 0x80 ? std::iswalnum(c) != 0 : (c >= 0x00C0 && c <= 0x024F && c != 0x00D7 && c != 0x00F7) || (c >= 0x1E00 && c <= 0x1EFF);
+}
 
 // "com": the end of a name wherever people see it, unlike "net" or "tv", which
 // start many Japanese names.
@@ -238,6 +241,13 @@ bool LooksLikeTld(const std::wstring& word) {
     return std::any_of(std::begin(kTlds), std::end(kTlds), [&](const wchar_t* tld) { return word == tld; });
 }
 
+// "tv" or "it": ends of names that start Japanese ones as well.
+bool StartsJapaneseNames(const std::wstring& word) {
+    static constexpr const wchar_t* kStarts[] = {L"ai", L"app", L"biz", L"cc", L"co", L"dev", L"in", L"info", L"io", L"it", L"jp",
+                                                 L"me", L"net", L"no", L"online", L"shop", L"site", L"store", L"tv"};
+    return std::any_of(std::begin(kStarts), std::end(kStarts), [&](const wchar_t* start) { return word == start; });
+}
+
 // Japanese and Chinese letters that look like a slash or a dot, where they
 // make a name seem to end: "google.comノlogin.evil.example". Among their own,
 // as in "eノート" or "itソリューション", they are ordinary.
@@ -251,9 +261,18 @@ bool HasFalseEnd(const std::wstring& label, bool first) {
         while (after < label.size() && IsLetterOrDigit(label[after])) ++after;
         if (dot) {
             if (before < i && LooksLikeTld(label.substr(i + 1, after - i - 1))) return true;
-        } else if (before < i && after > i + 1) {
-            return true;
-        } else if (!first) {
+            continue;
+        }
+        if (before < i && after > i + 1) return true;
+        // A dash may follow: "bbva.es丶-acceso". Japanese words do that too
+        // ("tvノ-pc"), but not with letters that are hardly more than a stroke.
+        const size_t next = label.find_first_not_of(L'-', i + 1);
+        if (before < i && next != std::wstring::npos && IsLetterOrDigit(label[next])) {
+            const std::wstring word = label.substr(before, i - before);
+            const bool stroke = label[i] == 0x3033 || label[i] == 0x4E36 || label[i] == 0x4E3F;
+            if (stroke || (!first && before == 0 && LooksLikeTld(word) && !StartsJapaneseNames(word))) return true;
+        }
+        if (!first) {
             // Also with dashes: "paypal.com-一-x".
             const size_t end = label.find_last_not_of(L'-', i - 1);
             if (end != std::wstring::npos && LooksLikeCom(label.substr(0, end + 1))) return true;
