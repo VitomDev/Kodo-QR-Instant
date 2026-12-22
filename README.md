@@ -66,7 +66,7 @@ Uninstalling (Settings → Apps) removes Kodo, its startup entry, its settings a
 
 After reading, the card closes with `Esc`, the ✕ button or by clicking elsewhere. `Enter` runs the main action (e.g. **Open link**). If there's no QR code in the selection, Kodo tells you with a small *No QR code found* note.
 
-🛡️ For your safety, Kodo only opens `http` and `https` links. Anything else (files, programs, other schemes) is shown as text, never run.
+🛡️ For your safety, Kodo only opens `http` and `https` links. Anything else (files, programs, other schemes) is shown as text, never run. The one exception is email: **Write email** on an email code opens your mail app with the message ready, and nothing is sent until you send it.
 
 ### ⚙️ Settings
 
