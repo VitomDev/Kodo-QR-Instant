@@ -55,17 +55,35 @@ SYSTEMTIME ToLocalTime(int64_t unixSeconds) {
     return local;
 }
 
+// The whole file, "" when there is none, or nothing if any part of it can't be
+// read. A stream would take an error halfway for the end of the file.
+std::optional<std::string> ReadWhole(const std::filesystem::path& path) {
+    const HANDLE file = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
+                                    OPEN_EXISTING, FILE_FLAG_SEQUENTIAL_SCAN, nullptr);
+    if (file == INVALID_HANDLE_VALUE) {
+        const DWORD error = GetLastError();
+        if (error == ERROR_FILE_NOT_FOUND || error == ERROR_PATH_NOT_FOUND) return std::string();
+        return std::nullopt;
+    }
+    std::string text;
+    char chunk[16 * 1024];
+    DWORD read = 0;
+    bool complete = true;
+    while ((complete = ReadFile(file, chunk, sizeof(chunk), &read, nullptr) != FALSE) && read > 0) text.append(chunk, read);
+    LARGE_INTEGER size{};
+    complete = complete && GetFileSizeEx(file, &size) && static_cast<uint64_t>(size.QuadPart) == text.size();
+    CloseHandle(file);
+    if (!complete) return std::nullopt;
+    return text;
+}
+
 }  // namespace
 
 std::optional<std::vector<HistoryEntry>> History::Read() const {
     std::vector<HistoryEntry> entries;
-    std::ifstream file(path_, std::ios::binary);
-    if (!file) {
-        if (GetFileAttributesW(path_.c_str()) != INVALID_FILE_ATTRIBUTES) return std::nullopt;
-        const DWORD error = GetLastError();
-        if (error == ERROR_FILE_NOT_FOUND || error == ERROR_PATH_NOT_FOUND) return entries;
-        return std::nullopt;
-    }
+    const auto text = ReadWhole(path_);
+    if (!text) return std::nullopt;
+    std::istringstream file(*text);
     std::string line;
     size_t recent = 0;
     while (std::getline(file, line)) {
@@ -87,7 +105,6 @@ std::optional<std::vector<HistoryEntry>> History::Read() const {
         if (entry.text.empty() || (!entry.favorite && ++recent > 4 * kMaxEntries)) continue;
         entries.push_back(std::move(entry));
     }
-    if (file.bad()) return std::nullopt;
     std::stable_partition(entries.begin(), entries.end(), [](const HistoryEntry& e) { return e.favorite; });
     return entries;
 }

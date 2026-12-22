@@ -797,6 +797,35 @@ TEST(ClearingLeavesNoTemporaryFile) {
     CHECK(!fs::exists(file) && !fs::exists(temporary));
 }
 
+TEST(HistoryKeepsAFileItCanOnlyReadInPart) {
+    const fs::path file = TemporaryFile(L"history-part.txt");
+    fs::create_directories(file.parent_path());
+    {
+        std::ofstream out(file, std::ios::binary);
+        for (int i = 0; i < 90; ++i) out << "R\t" << 1700000000 + i << "\t" << std::string(1000, 'a') << i << "\n";
+    }
+    const auto size = fs::file_size(file);
+    History history(file);
+    CHECK(history.Load().size() == 90);
+    {
+        // Reading fails from here on, as on a damaged disk.
+        const HANDLE other = CreateFileW(file.c_str(), GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                                         nullptr, OPEN_EXISTING, 0, nullptr);
+        CHECK(other != INVALID_HANDLE_VALUE);
+        OVERLAPPED part{};
+        part.Offset = 50'000;
+        const bool locked = LockFileEx(other, LOCKFILE_EXCLUSIVE_LOCK | LOCKFILE_FAIL_IMMEDIATELY, 0, 1000, 0, &part) != FALSE;
+        const bool readable = history.Read().has_value();
+        const bool changed = history.Add(HistoryEntry::Origin::Read, L"new", 1) || history.Remove(0) || history.SetFavorite(0, true) ||
+                             history.ClearKeepingFavorites();
+        CloseHandle(other);
+        CHECK(locked && !readable && !changed);
+    }
+    CHECK(fs::file_size(file) == size && history.Load().size() == 90);
+    CHECK(history.Add(HistoryEntry::Origin::Read, L"new", 1700001000) && history.Load().size() == 91);
+    history.Clear();
+}
+
 TEST(HistoryIgnoresDamagedLines) {
     const fs::path file = TemporaryFile(L"history-damaged.txt");
     fs::create_directories(file.parent_path());
