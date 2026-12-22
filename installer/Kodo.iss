@@ -1,7 +1,8 @@
 ; Kodo QR Instant installer (Inno Setup 6).
 ;
 ; Per-user install without administrator rights. "Start with Windows" is
-; enabled on a fresh install only; upgrades keep whatever the user chose.
+; enabled on a fresh install only; upgrades keep whatever the user chose. A
+; silent upgrade starts Kodo again, in the background, only if it was running.
 ; Uninstalling removes the startup entry, the settings and the history.
 ;
 ; Built by build.ps1, which passes /DBuildDir=<folder with Kodo.exe>.
@@ -59,10 +60,10 @@ Source: "..\THIRD-PARTY-NOTICES.md"; DestDir: "{app}"; Flags: ignoreversion
 Name: "{autoprograms}\{#AppName}"; Filename: "{app}\Kodo.exe"
 
 [Run]
-; The usual "Launch" checkbox on the last page, checked by default. Kodo
-; starts once Finish is clicked; silent upgrades start it as well.
+; The usual "Launch" checkbox on the last page, checked by default.
 Filename: "{app}\Kodo.exe"; Description: "Launch {#AppName}"; Flags: nowait postinstall skipifsilent
-Filename: "{app}\Kodo.exe"; Flags: nowait; Check: WizardSilent
+; Silent upgrades (Vitool Box) bring back a Kodo that was running, quietly.
+Filename: "{app}\Kodo.exe"; Parameters: "--background"; Flags: nowait; Check: WizardSilent and WasRunning
 
 [UninstallDelete]
 Type: filesandordirs; Name: "{localappdata}\{#AppName}"
@@ -70,6 +71,7 @@ Type: filesandordirs; Name: "{localappdata}\{#AppName}"
 [Code]
 var
   IsUpgrade: Boolean;
+  KodoWasRunning: Boolean;
 
 // Kodo closes cleanly (tray icon, shortcuts) when its window gets WM_CLOSE.
 procedure CloseRunningKodo;
@@ -79,6 +81,7 @@ var
 begin
   Window := FindWindowByClassName('KodoQRInstantTray');
   if Window = 0 then Exit;
+  KodoWasRunning := True;
   PostMessage(Window, 16 { WM_CLOSE }, 0, 0);
   Attempts := 0;
   while (FindWindowByClassName('KodoQRInstantTray') <> 0) and (Attempts < 50) do
@@ -90,9 +93,16 @@ begin
   Sleep(300);
 end;
 
+function WasRunning: Boolean;
+begin
+  Result := KodoWasRunning;
+end;
+
 function InitializeSetup: Boolean;
 begin
-  IsUpgrade := RegKeyExists(HKCU, 'Software\Microsoft\Windows\CurrentVersion\Uninstall\{#SetupSetting("AppId")}_is1');
+  // SetupSetting gives the AppId as written above, with its doubled brace;
+  // ExpandConstant turns it into the real one.
+  IsUpgrade := RegKeyExists(HKCU, ExpandConstant('Software\Microsoft\Windows\CurrentVersion\Uninstall\{#SetupSetting("AppId")}_is1'));
   Result := True;
 end;
 
