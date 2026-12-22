@@ -220,6 +220,13 @@ bool AllLookLatin(const std::wstring& label) {
 
 bool IsLetterOrDigit(wchar_t c) { return c < 0x80 && std::iswalnum(c); }
 
+// "com": the end of a name wherever people see it, unlike "net" or "tv", which
+// start many Japanese names.
+bool LooksLikeCom(const std::wstring& word) {
+    static constexpr const wchar_t* kEnds[] = {L"com", L"org", L"gov", L"edu", L"gob"};
+    return std::any_of(std::begin(kEnds), std::end(kEnds), [&](const wchar_t* end) { return word == end; });
+}
+
 // "com" or "es": the end of a name people know.
 bool LooksLikeTld(const std::wstring& word) {
     static constexpr const wchar_t* kTlds[] = {
@@ -233,7 +240,7 @@ bool LooksLikeTld(const std::wstring& word) {
 
 // Japanese and Chinese letters that look like a slash or a dot, where they
 // make a name seem to end: "google.comノlogin.evil.example". Among their own,
-// as in "eノート", they are ordinary.
+// as in "eノート" or "itソリューション", they are ordinary.
 bool HasFalseEnd(const std::wstring& label, bool first) {
     static constexpr wchar_t kSlashes[] = L"\u30CE\u30F3\u30BD\u30BE\u3033\u4E36\u4E3F\u4E00\u30FC";
     for (size_t i = 1; i + 1 < label.size(); ++i) {
@@ -244,8 +251,12 @@ bool HasFalseEnd(const std::wstring& label, bool first) {
         while (after < label.size() && IsLetterOrDigit(label[after])) ++after;
         if (dot) {
             if (before < i && LooksLikeTld(label.substr(i + 1, after - i - 1))) return true;
-        } else if (before < i && (after > i + 1 || (!first && before == 0 && LooksLikeTld(label.substr(0, i))))) {
+        } else if (before < i && after > i + 1) {
             return true;
+        } else if (!first) {
+            // Also with dashes: "paypal.com-一-x".
+            const size_t end = label.find_last_not_of(L'-', i - 1);
+            if (end != std::wstring::npos && LooksLikeCom(label.substr(0, end + 1))) return true;
         }
     }
     return false;
@@ -466,7 +477,8 @@ Target ParseTarget(std::wstring_view link) {
     const std::vector<std::wstring> labels = SplitLabels(readable);
     const bool internationalTld = !IsAsciiText(labels.back());
     for (size_t i = 0; i < labels.size(); ++i) {
-        if (IsMisleading(labels[i], i == 0, internationalTld)) target.misleading = true;
+        const bool first = i == 0 || (i == 1 && labels[0] == L"www");
+        if (IsMisleading(labels[i], first, internationalTld)) target.misleading = true;
     }
     target.host = target.misleading ? host : readable;
     return target;

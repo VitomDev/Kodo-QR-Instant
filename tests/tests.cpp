@@ -426,7 +426,8 @@ TEST(OrdinaryNamesOfAnyLanguageNeedNoWarning) {
         L"བོད.com", L"བོད་ཡིག.com", L"ኢትዮጵያ.com", L"አዲስአበባ.com", L"ⴰⵎⴰⵣⵉⵖ.com", L"ᏣᎳᎩ.com", L"中国.中国", L"新浪网.com",
         L"3c数码.com", L"台灣.台灣", L"香港.香港", L"淘宝网.com", L"中文-example.com", L"例え.テスト", L"お名前.com", L"みずほ銀行.jp", L"スターバックス.jp",
         L"東京タワー.jp", L"佐々木.jp", L"eノート.jp", L"www.eノート.jp", L"pcノート.jp", L"パソコン.jp", L"ソニー.jp", L"ノート-pc.jp", L"丸ノ内.jp",
-        L"三ノ宮.jp", L"一ノ瀬.jp", L"ジョン・スミス.jp", L"tシャツ.jp", L"www.lineノート.jp", L"コーヒーshop.jp", L"네이버.한국", L"삼성전자.com",
+        L"三ノ宮.jp", L"一ノ瀬.jp", L"ジョン・スミス.jp", L"tシャツ.jp", L"www.lineノート.jp", L"www.itソリューション.jp", L"shop.tvソフト.jp",
+        L"shop.netソリューション.jp", L"www.co-ノート.jp", L"shop.ai-ノート.jp", L"一-一.jp", L"www.第一-ホテル.jp", L"no-一番.jp", L"コーヒーshop.jp", L"네이버.한국", L"삼성전자.com",
         L"한국-visa.kr", L"k팝.com", L"👍.ws", L"i❤\uFE0F.ws", L"café☕.com", L"🍕.ws",
     };
     for (const wchar_t* name : kNames) {
@@ -546,6 +547,7 @@ TEST(LinksAreReadAsBrowsersDo) {
         // Letters like a slash or a dot after what seems a whole name.
         {L"https://google.com\u30CElogin.evil.example/", L"google.xn--comlogin-634g.evil.example", L"look-alike letters"},
         {L"https://google.com\u30CE\u65E5\u672C.evil.example/", nullptr, L"look-alike letters"},
+        {L"https://paypal.com-\u4E00-x.evil.example/", nullptr, L"look-alike letters"},
         {L"https://google.com\uFF89login.evil.example/", L"google.xn--comlogin-634g.evil.example", L"look-alike letters"},
         {L"https://paypal.com\u4E36login.evil.example/", L"paypal.xn--comlogin-yf0m.evil.example", L"look-alike letters"},
         {L"https://apple.com\u3033login.evil.example/", nullptr, L"look-alike letters"},
