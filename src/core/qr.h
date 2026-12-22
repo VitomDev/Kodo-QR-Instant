@@ -23,10 +23,10 @@ struct QrMatrix {
     bool IsDark(int x, int y) const { return dark[static_cast<size_t>(y) * size + x] != 0; }
 };
 
-// Error correction M (15%), the usual choice. Text outside Latin-1 is stored
-// as UTF-8 with its ECI marker so phones show it correctly. Returns nothing
-// when the text is empty or too long for any QR version (about 2,300 Latin
-// characters, fewer with accents or other alphabets).
+// Error correction M (15%), the usual choice. Text other than plain
+// ASCII is stored as UTF-8 with its ECI marker so readers don't have to guess.
+// Returns nothing when the text is empty or too long for any QR version (about
+// 2,300 ASCII characters; accented letters take two bytes, others up to four).
 std::optional<QrMatrix> EncodeQrCode(const std::wstring& text);
 
 // Black modules on white, `moduleSize` pixels each, with the standard

@@ -49,8 +49,8 @@ std::vector<std::wstring> Decode(const BgraImage& image) {
     return texts;
 }
 
-bool FitsLatin1(const std::wstring& text) {
-    return std::all_of(text.begin(), text.end(), [](wchar_t c) { return c < 0x100; });
+bool IsAscii(const std::wstring& text) {
+    return std::all_of(text.begin(), text.end(), [](wchar_t c) { return c < 0x80; });
 }
 
 }  // namespace
@@ -71,7 +71,8 @@ std::optional<QrMatrix> EncodeQrCode(const std::wstring& text) {
     try {
         ZXing::QRCode::Writer writer;
         writer.setMargin(0).setErrorCorrectionLevel(ZXing::QRCode::ErrorCorrectionLevel::Medium);
-        if (!FitsLatin1(text)) writer.setEncoding(ZXing::CharacterSet::UTF8);
+        // Without the marker readers guess, and may take "20°C" for Japanese.
+        if (!IsAscii(text)) writer.setEncoding(ZXing::CharacterSet::UTF8);
         // Size 0 asks for one pixel per module.
         const ZXing::BitMatrix bits = writer.encode(text, 0, 0);
         QrMatrix matrix;

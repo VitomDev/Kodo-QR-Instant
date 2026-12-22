@@ -245,6 +245,29 @@ TEST(AccentsEmojiAndOtherAlphabetsSurvive) {
     }
 }
 
+TEST(ShortTextsWithAccentsSurvive) {
+    // With so little text readers guess the encoding wrong if the code doesn't
+    // say it: "20\u00b0C" would come back as Japanese.
+    const auto readBack = [](const std::wstring& text) {
+        const auto found = DecodeQrCodes(RenderOnScreen(text, 5));
+        if (found.size() != 1 || found[0] != text) throw Failure{ToUtf8(text + L" -> " + (found.empty() ? L"nothing" : found[0]))};
+        return ParsePayload(found[0]);
+    };
+    for (const std::wstring text : {L"\u00a1Hola!", L"20\u00b0C", L"5\u00ba", L"\u00a35", L"\u00c1\u00c9\u00cd\u00d3\u00da", L"\u00f1",
+                                    L"caf\u00e9", L"\u20ac5", L"C:\\a~b"}) {
+        CHECK(readBack(text).kind == PayloadKind::Text);
+        const WifiNetwork network{text, L"clave" + text, L"WPA", false};
+        const Payload wifi = readBack(BuildWifi(network));
+        CHECK(wifi.kind == PayloadKind::Wifi && wifi.wifi.ssid == text && wifi.wifi.password == network.password);
+        Contact person;
+        person.name = text;
+        person.organization = text;
+        person.phone = L"600123123";
+        const Payload contact = readBack(BuildContact(person));
+        CHECK(contact.kind == PayloadKind::Contact && contact.contact.name == text && contact.contact.organization == text);
+    }
+}
+
 TEST(ReadsTinyCodesOnScreen) {
     // Two pixels per module, as a QR in a web page at normal zoom can be.
     const std::wstring text = L"https://example.com/a/rather/long/path?with=query&and=more";
