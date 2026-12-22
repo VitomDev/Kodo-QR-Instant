@@ -346,7 +346,9 @@ LRESULT HistoryWindow::HandleMessage(UINT message, WPARAM wParam, LPARAM lParam)
                     if (index >= 0 && onShowCode) onShowCode(entries_[index].text);
                     return 0;
                 case kCopyButton:
-                    if (index >= 0 && SetClipboardText(window_, ToWindowsLineBreaks(entries_[index].text))) {
+                    // A Wi-Fi code holds the network's password.
+                    if (index >= 0 && SetClipboardText(window_, ToWindowsLineBreaks(entries_[index].text),
+                                                       ParsePayload(entries_[index].text).kind == PayloadKind::Wifi)) {
                         copiedIndex_ = index;
                         InvalidateRect(GetDlgItem(window_, kCopyButton), nullptr, FALSE);
                         SetTimer(window_, kCopiedTimer, 1500, nullptr);

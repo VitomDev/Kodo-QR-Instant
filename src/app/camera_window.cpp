@@ -329,20 +329,9 @@ void CameraWindow::Capture() {
             BYTE* data = nullptr;
             DWORD length = 0;
             if (FAILED(sample->ConvertToContiguousBuffer(&buffer)) || FAILED(buffer->Lock(&data, nullptr, &length))) continue;
-            BgraImage image;
-            image.width = static_cast<int>(width);
-            image.height = static_cast<int>(height);
-            image.pixels.resize(static_cast<size_t>(width) * height * 4);
-            const size_t rowBytes = static_cast<size_t>(width) * 4;
-            if (length >= rowBytes * height) {
-                for (UINT32 row = 0; row < height; ++row) {
-                    const BYTE* from = stride >= 0 ? data + static_cast<size_t>(row) * stride
-                                                     : data + static_cast<size_t>(height - 1 - row) * rowBytes;
-                    std::memcpy(&image.pixels[row * rowBytes], from, rowBytes);
-                }
-            }
+            BgraImage image = FromFrame(data, length, static_cast<int>(width), static_cast<int>(height), stride);
             buffer->Unlock();
-            for (size_t i = 3; i < image.pixels.size(); i += 4) image.pixels[i] = 255;
+            if (image.empty()) continue;  // cut short: wait for the next one
 
             std::vector<std::wstring> texts;
             if (GetTickCount() - lastDecode >= kDecodeInterval) {

@@ -336,8 +336,8 @@ void TrayApp::ShowResult(size_t index) {
     content.body = Describe(payload);
 
     HWND owner = window_;
-    const auto copy = [owner](std::wstring value) {
-        return [owner, value = std::move(value)] { return SetClipboardText(owner, ToWindowsLineBreaks(value)); };
+    const auto copy = [owner](std::wstring value, bool secret = false) {
+        return [owner, value = std::move(value), secret] { return SetClipboardText(owner, ToWindowsLineBreaks(value), secret); };
     };
     const auto action = [](const wchar_t* icon, std::wstring label, std::function<bool()> run, bool closes, bool copied) {
         return PopupAction{icon, std::move(label), std::move(run), closes, copied};
@@ -366,7 +366,7 @@ void TrayApp::ShowResult(size_t index) {
         }
         case PayloadKind::Wifi:
             if (!payload.wifi.password.empty()) {
-                content.actions.push_back(action(icons::kCopy, L"Copy password", copy(payload.wifi.password), false, true));
+                content.actions.push_back(action(icons::kCopy, L"Copy password", copy(payload.wifi.password, true), false, true));
             }
             content.actions.push_back(action(icons::kWifi, L"Copy network name", copy(payload.wifi.ssid), false, true));
             break;

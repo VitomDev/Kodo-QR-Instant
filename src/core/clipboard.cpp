@@ -44,9 +44,20 @@ HGLOBAL CreateDib(const BgraImage& image) {
     return memory;
 }
 
+// Marks what is being put on the clipboard as not to be kept or synced, for
+// Windows and the clipboard managers that respect it.
+void ExcludeFromClipboardHistory() {
+    const DWORD no = 0;
+    for (const wchar_t* name : {L"ExcludeClipboardContentFromMonitorProcessing", L"CanIncludeInClipboardHistory",
+                                L"CanUploadToCloudClipboard"}) {
+        HGLOBAL memory = CopyToGlobal(&no, sizeof(no));
+        if (memory && !SetClipboardData(RegisterClipboardFormatW(name), memory)) GlobalFree(memory);
+    }
+}
+
 }  // namespace
 
-bool SetClipboardText(HWND owner, std::wstring_view text) {
+bool SetClipboardText(HWND owner, std::wstring_view text, bool secret) {
     std::wstring terminated(text);
     HGLOBAL memory = CopyToGlobal(terminated.c_str(), (terminated.size() + 1) * sizeof(wchar_t));
     if (!memory) return false;
@@ -56,6 +67,7 @@ bool SetClipboardText(HWND owner, std::wstring_view text) {
         return false;
     }
     EmptyClipboard();
+    if (secret) ExcludeFromClipboardHistory();
     const bool stored = SetClipboardData(CF_UNICODETEXT, memory) != nullptr;
     CloseClipboard();
     // On success the clipboard owns the memory.
@@ -63,12 +75,17 @@ bool SetClipboardText(HWND owner, std::wstring_view text) {
     return stored;
 }
 
+std::wstring_view ClipboardBlockText(const void* block, size_t bytes) {
+    const auto* text = static_cast<const wchar_t*>(block);
+    return {text, wcsnlen(text, bytes / sizeof(wchar_t))};
+}
+
 std::optional<std::wstring> GetClipboardText(HWND owner) {
     if (!OpenClipboardWithRetry(owner)) return std::nullopt;
     std::optional<std::wstring> text;
     if (HANDLE data = GetClipboardData(CF_UNICODETEXT)) {
-        if (const auto* buffer = static_cast<const wchar_t*>(GlobalLock(data))) {
-            text = buffer;
+        if (const void* buffer = GlobalLock(data)) {
+            text = ClipboardBlockText(buffer, GlobalSize(data));
             GlobalUnlock(data);
         }
     }
@@ -76,7 +93,7 @@ std::optional<std::wstring> GetClipboardText(HWND owner) {
     return text;
 }
 
-bool SetClipboardImage(HWND owner, const BgraImage& image) {
+bool SetClipboardImage(HWND owner, const BgraImage& image, bool secret) {
     if (image.empty()) return false;
     HGLOBAL dib = CreateDib(image);
     if (!dib) return false;
@@ -89,6 +106,7 @@ bool SetClipboardImage(HWND owner, const BgraImage& image) {
         return false;
     }
     EmptyClipboard();
+    if (secret) ExcludeFromClipboardHistory();
     const bool stored = SetClipboardData(CF_DIB, dib) != nullptr;
     if (!stored) GlobalFree(dib);
     if (pngMemory && !SetClipboardData(RegisterClipboardFormatW(L"PNG"), pngMemory)) GlobalFree(pngMemory);

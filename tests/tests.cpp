@@ -161,6 +161,29 @@ TEST(CropCopiesTheRightPixelsAndClamps) {
     CHECK(clamped.width == 4 && clamped.height == 3);
 }
 
+TEST(CameraFramesFollowTheirStride) {
+    // 2 x 2 pixels in rows of 12 bytes: 4 of padding.
+    std::vector<uint8_t> frame(24, 0);
+    frame[0] = 1;
+    frame[4] = 2;
+    frame[12] = 3;
+    frame[16] = 4;
+    frame[8] = frame[20] = 99;
+    const auto blues = [](const BgraImage& image) {
+        std::vector<int> values;
+        for (size_t i = 0; i < image.pixels.size(); i += 4) values.push_back(image.pixels[i]);
+        return values;
+    };
+    CHECK(blues(FromFrame(frame.data(), 24, 2, 2, 12)) == (std::vector<int>{1, 2, 3, 4}));
+    CHECK(blues(FromFrame(frame.data(), 24, 2, 2, -12)) == (std::vector<int>{3, 4, 1, 2}));
+    CHECK(FromFrame(frame.data(), 24, 2, 2, 12).pixels[3] == 255);
+    CHECK(!FromFrame(frame.data(), 20, 2, 2, 12).empty());  // the last row without padding
+    CHECK(FromFrame(frame.data(), 19, 2, 2, 12).empty());
+    CHECK(FromFrame(frame.data(), 24, 2, 2, 4).empty());
+    CHECK(FromFrame(frame.data(), 24, 2, 2, 0).empty());
+    CHECK(FromFrame(frame.data(), 0, 2, 2, 8).empty());
+}
+
 TEST(UpscaleRepeatsPixels) {
     BgraImage image;
     image.width = 2;
@@ -503,6 +526,14 @@ TEST(PngRoundTrip) {
     CHECK(SavePng(image, file));
     CHECK(fs::file_size(file) == png.size());
     fs::remove(file);
+}
+
+TEST(ClipboardTextStopsAtTheEndOfItsBlock) {
+    const wchar_t block[] = {L'a', L'b', L'c', L'd'};  // no final zero
+    CHECK(ClipboardBlockText(block, sizeof(block)) == L"abcd");
+    CHECK(ClipboardBlockText(block, 5) == L"ab");
+    CHECK(ClipboardBlockText(block, 0).empty());
+    CHECK(ClipboardBlockText(L"ab\0cd", 12) == L"ab");
 }
 
 TEST(ClipboardStoresUnicodeText) {

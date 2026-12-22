@@ -1,6 +1,7 @@
 #include "core/image.h"
 
 #include <algorithm>
+#include <cstdlib>
 
 namespace kodo {
 
@@ -19,6 +20,24 @@ BgraImage Crop(const uint8_t* pixels, int width, int height, const RECT& rect) {
         std::copy_n(source, static_cast<size_t>(result.width) * 4,
                     &result.pixels[static_cast<size_t>(y) * result.width * 4]);
     }
+    return result;
+}
+
+BgraImage FromFrame(const uint8_t* data, size_t length, int width, int height, int stride) {
+    if (width <= 0 || height <= 0) return {};
+    const size_t rowBytes = static_cast<size_t>(width) * 4;
+    const size_t step = static_cast<size_t>(std::abs(static_cast<int64_t>(stride)));
+    // The last row may come without its padding.
+    if (step < rowBytes || length < rowBytes || (length - rowBytes) / step < static_cast<size_t>(height) - 1) return {};
+    BgraImage result;
+    result.width = width;
+    result.height = height;
+    result.pixels.resize(rowBytes * height);
+    for (int y = 0; y < height; ++y) {
+        const uint8_t* source = data + step * (stride > 0 ? y : height - 1 - y);
+        std::copy_n(source, rowBytes, &result.pixels[rowBytes * y]);
+    }
+    for (size_t i = 3; i < result.pixels.size(); i += 4) result.pixels[i] = 255;
     return result;
 }
 

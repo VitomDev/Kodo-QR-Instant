@@ -453,7 +453,8 @@ void GeneratorWindow::CopyImage() {
     if (!code_) return;
     // Large enough to stay sharp when pasted into documents or chats.
     const BgraImage image = RenderQrCode(*code_, std::max(4, ModuleSizeFor(*code_, 600)));
-    if (!SetClipboardImage(window_, image)) {
+    // The picture of a Wi-Fi code holds the network's password.
+    if (!SetClipboardImage(window_, image, ParsePayload(Payload()).kind == PayloadKind::Wifi)) {
         SetStatus(L"Couldn't access the clipboard. Try again.", true);
         return;
     }

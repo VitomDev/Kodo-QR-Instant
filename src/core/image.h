@@ -23,6 +23,11 @@ inline BgraImage Crop(const BgraImage& image, const RECT& rect) {
     return Crop(image.pixels.data(), image.width, image.height, rect);
 }
 
+// Copies the rows of a 32-bit camera frame of `length` bytes, `stride` bytes
+// apart (negative: the last row comes first), into an opaque image. Empty when
+// the frame is too short for its size.
+BgraImage FromFrame(const uint8_t* data, size_t length, int width, int height, int stride);
+
 // Enlarges by an integer factor, repeating pixels. Keeps the hard edges of
 // QR modules, which small on-screen codes need to be found.
 BgraImage Upscale(const BgraImage& image, int factor);
