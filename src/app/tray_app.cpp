@@ -124,6 +124,8 @@ bool TrayApp::PreTranslate(MSG& message) {
 // --- Tray icon ---------------------------------------------------------------
 
 void TrayApp::AddTrayIcon() {
+    // Again after Explorer restarts: the icon loaded before is replaced.
+    if (icon_.hIcon) DestroyIcon(icon_.hIcon);
     icon_ = {sizeof(icon_)};
     icon_.hWnd = window_;
     icon_.uID = 1;
