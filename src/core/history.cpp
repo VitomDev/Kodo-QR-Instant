@@ -57,11 +57,18 @@ SYSTEMTIME ToLocalTime(int64_t unixSeconds) {
 
 }  // namespace
 
-std::vector<HistoryEntry> History::Load() const {
+std::optional<std::vector<HistoryEntry>> History::Read() const {
     std::vector<HistoryEntry> entries;
     std::ifstream file(path_, std::ios::binary);
+    if (!file) {
+        if (GetFileAttributesW(path_.c_str()) != INVALID_FILE_ATTRIBUTES) return std::nullopt;
+        const DWORD error = GetLastError();
+        if (error == ERROR_FILE_NOT_FOUND || error == ERROR_PATH_NOT_FOUND) return entries;
+        return std::nullopt;
+    }
     std::string line;
-    while (entries.size() < 4 * kMaxEntries && std::getline(file, line)) {
+    size_t recent = 0;
+    while (std::getline(file, line)) {
         if (!line.empty() && line.back() == '\r') line.pop_back();
         const std::wstring wide = FromUtf8(line);
         const size_t first = wide.find(L'\t');
@@ -76,8 +83,11 @@ std::vector<HistoryEntry> History::Load() const {
         entry.origin = wide[0] == L'R' ? HistoryEntry::Origin::Read : HistoryEntry::Origin::Created;
         entry.time = _wtoi64(wide.substr(first + 1, second - first - 1).c_str());
         entry.text = Unescape(std::wstring_view(wide).substr(second + 1));
-        if (!entry.text.empty()) entries.push_back(std::move(entry));
+        // Favorites don't count: every one is kept.
+        if (entry.text.empty() || (!entry.favorite && ++recent > 4 * kMaxEntries)) continue;
+        entries.push_back(std::move(entry));
     }
+    if (file.bad()) return std::nullopt;
     std::stable_partition(entries.begin(), entries.end(), [](const HistoryEntry& e) { return e.favorite; });
     return entries;
 }
@@ -96,14 +106,22 @@ bool History::Save(const std::vector<HistoryEntry>& entries) const {
                  << entry.time << L'\t' << Escape(entry.text);
             file << ToUtf8(line.str()) << '\n';
         }
-        if (!file.good()) return false;
+        file.close();  // the last bytes are written here: check after it
+        if (!file.good()) {
+            std::filesystem::remove(temporary, error);
+            return false;
+        }
     }
-    return MoveFileExW(temporary.c_str(), path_.c_str(), MOVEFILE_REPLACE_EXISTING) != FALSE;
+    if (MoveFileExW(temporary.c_str(), path_.c_str(), MOVEFILE_REPLACE_EXISTING)) return true;
+    std::filesystem::remove(temporary, error);
+    return false;
 }
 
 bool History::Add(HistoryEntry::Origin origin, const std::wstring& text, int64_t time) {
     if (!HasVisibleText(text)) return false;
-    std::vector<HistoryEntry> entries = Load();
+    auto stored = Read();
+    if (!stored) return false;
+    std::vector<HistoryEntry>& entries = *stored;
     const auto firstRecent = std::find_if(entries.begin(), entries.end(), [](const HistoryEntry& e) { return !e.favorite; });
     const auto favorite = std::find_if(entries.begin(), firstRecent, [&](const HistoryEntry& e) { return e.text == text; });
     if (favorite != firstRecent) {
@@ -119,30 +137,38 @@ bool History::Add(HistoryEntry::Origin origin, const std::wstring& text, int64_t
 }
 
 bool History::Remove(size_t index) {
-    std::vector<HistoryEntry> entries = Load();
-    if (index >= entries.size()) return false;
+    auto stored = Read();
+    if (!stored || index >= stored->size()) return false;
+    std::vector<HistoryEntry>& entries = *stored;
     entries.erase(entries.begin() + static_cast<std::ptrdiff_t>(index));
     return entries.empty() ? Clear() : Save(entries);
 }
 
 bool History::SetFavorite(size_t index, bool favorite) {
-    std::vector<HistoryEntry> entries = Load();
-    if (index >= entries.size()) return false;
+    auto stored = Read();
+    if (!stored || index >= stored->size()) return false;
+    std::vector<HistoryEntry>& entries = *stored;
     entries[index].favorite = favorite;
     std::stable_partition(entries.begin(), entries.end(), [](const HistoryEntry& e) { return e.favorite; });
     return Save(entries);
 }
 
 bool History::ClearKeepingFavorites() {
-    std::vector<HistoryEntry> entries = Load();
+    auto stored = Read();
+    if (!stored) return false;
+    std::vector<HistoryEntry>& entries = *stored;
     std::erase_if(entries, [](const HistoryEntry& e) { return !e.favorite; });
     return entries.empty() ? Clear() : Save(entries);
 }
 
 bool History::Clear() {
-    std::error_code error;
+    // A crash while saving may have left the temporary file behind.
+    std::filesystem::path temporary = path_;
+    temporary += L".tmp";
+    std::error_code error, temporaryError;
     std::filesystem::remove(path_, error);
-    return !error;
+    std::filesystem::remove(temporary, temporaryError);
+    return !error && !temporaryError;
 }
 
 int64_t UnixTimeNow() {

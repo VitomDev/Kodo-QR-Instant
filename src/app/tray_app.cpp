@@ -227,8 +227,9 @@ void TrayApp::OpenSettings() {
         instance_, window_, settings_,
         [this](const Settings& settings, bool autostart, std::wstring& error) { return ApplySettings(settings, autostart, error); },
         [this] {
-            history_.ClearKeepingFavorites();
+            const bool cleared = history_.ClearKeepingFavorites();
             if (historyWindow_.IsVisible()) historyWindow_.Refresh();
+            return cleared;
         });
     if (!exiting_) RegisterHotkeys(settings_);
     TrimWorkingSet();

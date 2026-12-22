@@ -641,6 +641,49 @@ TEST(HistoryIsLimited) {
     history.Clear();
 }
 
+TEST(EveryFavoriteIsKept) {
+    const fs::path file = TemporaryFile(L"history-many.txt");
+    fs::create_directories(file.parent_path());
+    {
+        std::ofstream lines(file, std::ios::binary);
+        for (int i = 0; i < 500; ++i) lines << "R*\t1\tfavorite " << i << "\n";
+        lines << "R\t1\trecent\n";
+    }
+    History history(file);
+    CHECK(history.Add(HistoryEntry::Origin::Read, L"new", 2));
+    const auto entries = history.Load();
+    CHECK(entries.size() == 502 && entries[499].favorite && entries[500].text == L"new" && entries[501].text == L"recent");
+    history.Clear();
+}
+
+TEST(AHistoryThatCannotBeReadIsLeftAlone) {
+    const fs::path file = TemporaryFile(L"history-locked.txt");
+    History history(file);
+    history.Clear();
+    CHECK(history.Read() && history.Read()->empty());  // no file yet
+    CHECK(history.Add(HistoryEntry::Origin::Read, L"kept", 1));
+    // Another program has it open: writing is allowed to it, reading isn't.
+    HANDLE lock = CreateFileW(file.c_str(), GENERIC_READ, FILE_SHARE_DELETE, nullptr, OPEN_EXISTING, 0, nullptr);
+    CHECK(lock != INVALID_HANDLE_VALUE);
+    const bool unreadable = !history.Read();
+    const bool added = history.Add(HistoryEntry::Origin::Read, L"new", 2);
+    const bool cleared = history.ClearKeepingFavorites();
+    CloseHandle(lock);
+    CHECK(unreadable && !added && !cleared);
+    CHECK(history.Load().size() == 1 && history.Load()[0].text == L"kept");
+    history.Clear();
+}
+
+TEST(ClearingLeavesNoTemporaryFile) {
+    const fs::path file = TemporaryFile(L"history-temporary.txt");
+    const fs::path temporary = file.wstring() + L".tmp";
+    History history(file);
+    CHECK(history.Add(HistoryEntry::Origin::Read, L"secret", 1));
+    std::ofstream(temporary, std::ios::binary) << "R\t1\tsecret\n";
+    CHECK(history.ClearKeepingFavorites());
+    CHECK(!fs::exists(file) && !fs::exists(temporary));
+}
+
 TEST(HistoryIgnoresDamagedLines) {
     const fs::path file = TemporaryFile(L"history-damaged.txt");
     fs::create_directories(file.parent_path());

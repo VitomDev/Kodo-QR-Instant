@@ -15,8 +15,9 @@ namespace kodo {
 using ApplySettings = std::function<bool(const Settings& settings, bool autostart, std::wstring& error)>;
 
 // The small Settings window. Modal; a second request focuses the open one.
-// `clearHistory` deletes the history right away, without waiting for Save.
+// `clearHistory` deletes the history right away, without waiting for Save, and
+// returns whether it could.
 void ShowSettingsDialog(HINSTANCE instance, HWND owner, const Settings& current, const ApplySettings& apply,
-                        const std::function<void()>& clearHistory);
+                        const std::function<bool()>& clearHistory);
 
 }  // namespace kodo

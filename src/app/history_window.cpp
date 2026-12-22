@@ -269,7 +269,9 @@ void HistoryWindow::UpdateButtons() {
 
 void HistoryWindow::Refresh() {
     const int previous = Selected();
-    entries_ = history_->Load();
+    auto stored = history_->Read();
+    readable_ = stored.has_value();
+    entries_ = std::move(stored).value_or(std::vector<HistoryEntry>{});
     SendMessageW(list_, WM_SETREDRAW, FALSE, 0);
     ListView_DeleteAllItems(list_);
     for (size_t i = 0; i < entries_.size(); ++i) {
@@ -376,7 +378,9 @@ LRESULT HistoryWindow::HandleMessage(UINT message, WPARAM wParam, LPARAM lParam)
                 case kClearButton:
                     if (MessageBoxW(window_, L"Delete every code in the history? Favorites are kept.", L"Kodo QR Instant",
                                     MB_YESNO | MB_ICONQUESTION) == IDYES) {
-                        history_->ClearKeepingFavorites();
+                        if (!history_->ClearKeepingFavorites()) {
+                            MessageBoxW(window_, L"The history could not be deleted. Try again.", L"Kodo QR Instant", MB_OK | MB_ICONWARNING);
+                        }
                         Refresh();
                     }
                     return 0;
@@ -422,7 +426,8 @@ LRESULT HistoryWindow::HandleMessage(UINT message, WPARAM wParam, LPARAM lParam)
                     SetTextColor(draw->nmcd.hdc, theme_.secondaryText);
                     HGDIOBJ previous = SelectObject(draw->nmcd.hdc, textFont_);
                     DrawTextW(draw->nmcd.hdc,
-                              enabled_ ? L"Nothing here yet. Codes you read or create will appear here."
+                              !readable_ ? L"The history can't be read right now. Another program may be using it."
+                              : enabled_ ? L"Nothing here yet. Codes you read or create will appear here."
                                        : L"History is turned off. Turn it on in Settings.",
                               -1, &client, DT_CENTER | DT_TOP | DT_WORDBREAK);
                     SelectObject(draw->nmcd.hdc, previous);

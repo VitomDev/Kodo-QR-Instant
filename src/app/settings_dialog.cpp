@@ -48,7 +48,7 @@ struct State {
     HWND window = nullptr;
     Settings settings;
     ApplySettings apply;
-    std::function<void()> clearHistory;
+    std::function<bool()> clearHistory;
     bool autostart = false;
     bool historyCleared = false;
     int recording = 0;  // Shortcut control waiting for keys, or 0
@@ -351,8 +351,10 @@ LRESULT CALLBACK WindowProc(HWND window, UINT message, WPARAM wParam, LPARAM lPa
                 InvalidateRect(GetDlgItem(window, id), nullptr, FALSE);
             } else if (id == kClearHistory) {
                 if (MessageBoxW(window, L"Delete every code in the history? Favorites are kept.", L"Kodo QR Instant", MB_YESNO | MB_ICONQUESTION) == IDYES) {
-                    if (state->clearHistory) state->clearHistory();
-                    state->historyCleared = true;
+                    state->historyCleared = state->clearHistory && state->clearHistory();
+                    if (!state->historyCleared) {
+                        MessageBoxW(window, L"The history could not be deleted. Try again.", L"Kodo QR Instant", MB_OK | MB_ICONWARNING);
+                    }
                     Layout(*state);
                 }
             } else if (id == kAutostartToggle) {
@@ -393,7 +395,7 @@ LRESULT CALLBACK WindowProc(HWND window, UINT message, WPARAM wParam, LPARAM lPa
 }  // namespace
 
 void ShowSettingsDialog(HINSTANCE instance, HWND owner, const Settings& current, const ApplySettings& apply,
-                        const std::function<void()>& clearHistory) {
+                        const std::function<bool()>& clearHistory) {
     if (openWindow) {
         SetForegroundWindow(openWindow);
         return;

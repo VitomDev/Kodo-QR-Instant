@@ -2,6 +2,7 @@
 
 #include <cstdint>
 #include <filesystem>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -24,7 +25,12 @@ public:
 
     explicit History(std::filesystem::path path) : path_(std::move(path)) {}
 
-    std::vector<HistoryEntry> Load() const;
+    // Empty when there is no file yet; nothing when there is one that can't be
+    // read now (locked by another program, a disk error). The functions below
+    // then fail and leave it as it is.
+    std::optional<std::vector<HistoryEntry>> Read() const;
+    // The same, with nothing to show for a file that can't be read.
+    std::vector<HistoryEntry> Load() const { return Read().value_or(std::vector<HistoryEntry>{}); }
     bool Add(HistoryEntry::Origin origin, const std::wstring& text, int64_t time);
     bool Remove(size_t index);
     bool SetFavorite(size_t index, bool favorite);

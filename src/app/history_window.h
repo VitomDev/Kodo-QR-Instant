@@ -48,6 +48,7 @@ private:
     HWND list_ = nullptr;
     History* history_ = nullptr;
     std::vector<HistoryEntry> entries_;
+    bool readable_ = true;  // false while the history file can't be read
     bool enabled_ = true;
     Theme theme_{};
     HBRUSH backgroundBrush_ = nullptr;
