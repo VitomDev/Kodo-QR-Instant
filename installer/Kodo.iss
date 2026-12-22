@@ -62,8 +62,10 @@ Name: "{autoprograms}\{#AppName}"; Filename: "{app}\Kodo.exe"
 [Run]
 ; The usual "Launch" checkbox on the last page, checked by default.
 Filename: "{app}\Kodo.exe"; Description: "Launch {#AppName}"; Flags: nowait postinstall skipifsilent
-; Silent upgrades (Vitool Box) bring back a Kodo that was running, quietly.
-Filename: "{app}\Kodo.exe"; Parameters: "--background"; Flags: nowait; Check: WizardSilent and WasRunning
+; A silent install (Vitool Box) starts Kodo as well; a silent upgrade only
+; brings back one that was running, quietly.
+Filename: "{app}\Kodo.exe"; Flags: nowait; Check: WizardSilent and not Upgrading
+Filename: "{app}\Kodo.exe"; Parameters: "--background"; Flags: nowait; Check: WizardSilent and Upgrading and WasRunning
 
 [UninstallDelete]
 Type: filesandordirs; Name: "{localappdata}\{#AppName}"
@@ -91,6 +93,11 @@ begin
   end;
   // Give the process a moment to exit after its window is gone.
   Sleep(300);
+end;
+
+function Upgrading: Boolean;
+begin
+  Result := IsUpgrade;
 end;
 
 function WasRunning: Boolean;
