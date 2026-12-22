@@ -1,6 +1,10 @@
 // Kodo's automated tests: a minimal runner without dependencies.
 //
-//   KodoTests.exe <build dir>
+//   KodoTests.exe <build dir> [--no-devices]
+//
+// --no-devices leaves out the tests that use the real clipboard, screen,
+// shortcuts, Start with Windows key or start Kodo itself, to run them while
+// using the PC.
 //
 // The build dir holds Kodo.exe, used by the lifecycle test. Tests that need
 // something unavailable report SKIP instead of passing.
@@ -11,6 +15,7 @@
 #include "core/history.h"
 #include "core/hotkey.h"
 #include "core/image.h"
+#include "core/link.h"
 #include "core/payload.h"
 #include "core/png.h"
 #include "core/qr.h"
@@ -20,6 +25,7 @@
 #include <windows.h>
 #include <objbase.h>
 
+#include <algorithm>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
@@ -68,6 +74,11 @@ struct Skip {
 #define SKIP(reason) throw Skip{reason}
 
 fs::path buildDir;
+
+constexpr const char* kDeviceTests[] = {
+    "HotkeyRegistrationAndConflicts", "ClipboardStoresUnicodeText", "ClipboardStoresImagesAsBitmapAndPng",
+    "ReadsACodeShownOnTheRealScreen", "AutostartCanBeEnabledDisabledAndReenabled", "AutostartRespectsTaskManagerDisable",
+    "SingleInstanceAndCleanShutdown"};
 
 constexpr wchar_t kTestSettingsKey[] = L"Software\\Kodo QR Instant Tests";
 constexpr wchar_t kTestRunValue[] = L"Kodo QR Instant Test";
@@ -360,6 +371,113 @@ TEST(DoubtfulLinksAreFlagged) {
     CHECK(LinkHost(L"https://user:pw@Example.COM:8080/x") == L"example.com");
     // A domain that merely ends like a shortener is not one.
     CHECK(LinkWarning(L"https://notbit.ly.example.com").empty());
+}
+
+TEST(LinksAreReadAsBrowsersDo) {
+    // The host browsers go to (checked against the WHATWG URL parser), and a
+    // part of the warning; "" for links that need none.
+    struct Case {
+        const wchar_t* link;
+        const wchar_t* host;
+        const wchar_t* warning;
+    };
+    static constexpr Case kCases[] = {
+        {L"https://github.com/VitomDev", L"github.com", L""},
+        {L"https://GitHub.com.", L"github.com", L""},
+        {L"https://example.com:8443/a?b#c", L"example.com", L""},
+        {L"https://example.com?@paypal.com", L"example.com", L""},
+        {L"https://example.com#@paypal.com", L"example.com", L""},
+        {L"https://medium.com/@someone/post", L"medium.com", L""},
+        {L"https://example.com/a\\b", L"example.com", L""},
+        {L"https://1password.com", L"1password.com", L""},
+        {L"https://4chan.org", L"4chan.org", L""},
+        {L"https://example.com:/", L"example.com", L""},
+        {L"https://bit.ly./x", L"bit.ly", L"short link"},
+        // A backslash ends the host, like a slash.
+        {L"https://evil.example\\@paypal.com/", L"evil.example", L"goes to evil.example."},
+        {L"https://evil.example\\.paypal.com/", L"evil.example", L"goes to evil.example."},
+        {L"https://\\evil.example/paypal.com", L"evil.example", L"goes to evil.example."},
+        {L"https:///evil.example/", L"evil.example", L"goes to evil.example."},
+        {L"https:////\\/evil.example/", L"evil.example", L"goes to evil.example."},
+        {L"https://paypal.com@evil.example/", L"evil.example", L"after an @: it goes to evil.example."},
+        {L"https://paypal.com:443@evil.example/", L"evil.example", L"goes to evil.example."},
+        {L"https://a@b@evil.example/", L"evil.example", L"goes to evil.example."},
+        {L"https://paypal.com%2Flogin@evil.example/", L"evil.example", L"goes to evil.example."},
+        {L"https://@evil.example/", L"evil.example", L"goes to evil.example."},
+        // Escapes, full-width letters and dots, invisible characters.
+        {L"https://%65vil.example/", L"evil.example", L"goes to evil.example."},
+        {L"https://evil%2Eexample/", L"evil.example", L"goes to evil.example."},
+        {L"https://evil\uFF0Eexample/", L"evil.example", L"goes to evil.example."},
+        {L"https://evil\u3002example/", L"evil.example", L"goes to evil.example."},
+        {L"https://evil\uFF61example/", L"evil.example", L"goes to evil.example."},
+        {L"https://\uFF45vil.example/", L"evil.example", L"goes to evil.example."},
+        {L"https://ev\u00ADil.example/", L"evil.example", L"goes to evil.example."},
+        {L"https://ev\u200Bil.example/", L"evil.example", L"goes to evil.example."},
+        // Addresses in any form.
+        {L"https://192.168.1.10/login", L"192.168.1.10", L"bare IP address (192.168.1.10)"},
+        {L"https://127.0.0.1./", L"127.0.0.1", L"bare IP address"},
+        {L"https://2130706433/", L"127.0.0.1", L"goes to 127.0.0.1."},
+        {L"https://0x7f000001/", L"127.0.0.1", L"goes to 127.0.0.1."},
+        {L"https://0X7F.1/", L"127.0.0.1", L"goes to 127.0.0.1."},
+        {L"https://0177.0.0.01/", L"127.0.0.1", L"goes to 127.0.0.1."},
+        {L"https://192.168.257/", L"192.168.1.1", L"goes to 192.168.1.1."},
+        {L"https://\uFF11.1.1.1/", L"1.1.1.1", L"goes to 1.1.1.1."},
+        {L"https://paypal.com@2130706433/", L"127.0.0.1", L"goes to 127.0.0.1."},
+        {L"https://[2001:DB8::1]:8080/", L"[2001:db8::1]", L"bare IP address"},
+        // Refused by browsers.
+        {L"https://///", L"", L"not a valid one"},
+        {L"https://?paypal.com", L"", L"not a valid one"},
+        {L"https://user@/paypal.com", L"", L"not a valid one"},
+        {L"https://1.2.3.4.5/", L"", L"not a valid one"},
+        {L"https://256.1.1.1/", L"", L"not a valid one"},
+        {L"https://1.2.3.08/", L"", L"not a valid one"},
+        {L"https://example.com:99999/", L"", L"not a valid one"},
+        {L"https://example.com:80a/", L"", L"not a valid one"},
+        {L"https://evil.example%2F.paypal.com/", L"", L"not a valid one"},
+        {L"https://evil.example\uFF0Fpaypal.com/", L"", L"not a valid one"},
+        {L"https://moc.\u202Elapyap/", L"", L"not a valid one"},
+        {L"https://[::1/", L"", L"not a valid one"},
+        // International names people do have.
+        {L"https://m\u00FCnchen.de/", L"m\u00FCnchen.de", L""},
+        {L"https://M\u00DCNCHEN.de/", L"m\u00FCnchen.de", L""},
+        {L"https://mu\u0308nchen.de/", L"m\u00FCnchen.de", L""},
+        {L"https://xn--mnchen-3ya.de/", L"m\u00FCnchen.de", L""},
+        {L"https://m%C3%BCnchen.de/", L"m\u00FCnchen.de", L"goes to m\u00FCnchen.de."},
+        {L"https://espa\u00F1a.es/", L"espa\u00F1a.es", L""},
+        {L"https://stra\u00DFe.de/", L"stra\u00DFe.de", L""},
+        {L"https://paral\u00B7lel.cat/", L"paral\u00B7lel.cat", L""},
+        {L"https://\u043F\u0440\u0438\u043C\u0435\u0440.com/", L"\u043F\u0440\u0438\u043C\u0435\u0440.com", L""},
+        {L"https://\u0440\u0435\u0441\u0443\u0440\u0441.\u0440\u0444/", L"\u0440\u0435\u0441\u0443\u0440\u0441.\u0440\u0444", L""},
+        {L"https://\u65E5\u672C\u8A9E.jp/", L"\u65E5\u672C\u8A9E.jp", L""},
+        {L"https://\u30B3\u30FC\u30D2\u30FCshop.jp/", L"\u30B3\u30FC\u30D2\u30FCshop.jp", L""},
+        {L"https://\uD55C\uAD6D.kr/", L"\uD55C\uAD6D.kr", L""},
+        {L"https://\u0645\u062B\u0627\u0644.com/", L"\u0645\u062B\u0627\u0644.com", L""},
+        {L"https://\u0909\u0926\u093E\u0939\u0930\u0923.com/", L"\u0909\u0926\u093E\u0939\u0930\u0923.com", L""},
+        {L"https://\u03C0\u03B1\u03C1\u03AC\u03B4\u03B5\u03B9\u03B3\u03BC\u03B1.gr/",
+         L"\u03C0\u03B1\u03C1\u03AC\u03B4\u03B5\u03B9\u03B3\u03BC\u03B1.gr", L""},
+        {L"http://m\u00FCnchen.de/", L"m\u00FCnchen.de", L"not encrypted"},
+        // Look-alikes: a Cyrillic letter among Latin ones, whole words made of
+        // look-alike letters, phonetic letters, symbols, accents on known names.
+        {L"https://p\u0430ypal.com/", L"xn--pypal-4ve.com", L"its real name is xn--pypal-4ve.com."},
+        {L"https://xn--pypal-4ve.com/", L"xn--pypal-4ve.com", L"look-alike letters"},
+        {L"https://xn--a/", L"xn--a", L"look-alike letters"},
+        {L"https://xn--pple-43d.com/", L"xn--pple-43d.com", L"look-alike letters"},
+        {L"https://\u0430\u0440\u0440\u04CF\u0435.com/", L"xn--80ak6aa92e.com", L"look-alike letters"},
+        {L"https://g\u03BFogle.com/", L"xn--gogle-rce.com", L"look-alike letters"},
+        {L"https://\u0261oogle.com/", L"xn--oogle-qmc.com", L"look-alike letters"},
+        {L"https://paypa\u013A.com/", L"xn--paypa-b6a.com", L"look-alike letters"},
+        {L"https://p\u00E1ypal-login.com/", L"xn--pypal-login-k7a.com", L"look-alike letters"},
+        {L"https://paypal.com\u2044login.evil.example/", nullptr, L"look-alike letters"},
+        {L"https://user@p\u0430ypal.com/", L"xn--pypal-4ve.com", L"goes to xn--pypal-4ve.com."},
+    };
+    for (const Case& item : kCases) {
+        const std::wstring host = LinkHost(item.link);
+        const std::wstring warning = LinkWarning(item.link);
+        const bool warned = *item.warning ? warning.find(item.warning) != std::wstring::npos : warning.empty();
+        if ((item.host && host != item.host) || !warned) {
+            throw Failure{ToUtf8(std::wstring(item.link) + L" -> " + host + L" | " + warning)};
+        }
+    }
 }
 
 TEST(PercentEncodingKeepsUnicode) {
@@ -731,11 +849,16 @@ int wmain(int argc, wchar_t** argv) {
     // Capture coordinates are physical pixels, as in Kodo.exe.
     SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
     buildDir = argc > 1 ? fs::path(argv[1]) : fs::path(argv[0]).parent_path();
+    const bool noDevices = argc > 2 && std::wstring_view(argv[2]) == L"--no-devices";
     if (FAILED(CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED))) return 2;
 
     int passed = 0, failed = 0, skipped = 0;
     for (const auto& test : Tests()) {
         try {
+            if (noDevices && std::any_of(std::begin(kDeviceTests), std::end(kDeviceTests),
+                                         [&](const char* name) { return std::strcmp(name, test.name) == 0; })) {
+                throw Skip{"--no-devices"};
+            }
             test.run();
             ++passed;
             std::cout << "PASS " << test.name << "\n";

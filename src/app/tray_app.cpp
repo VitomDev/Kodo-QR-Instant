@@ -8,6 +8,7 @@
 #include "app/theme.h"
 #include "core/clipboard.h"
 #include "core/geometry.h"
+#include "core/link.h"
 #include "core/paths.h"
 #include "core/payload.h"
 #include "core/qr.h"
@@ -356,7 +357,7 @@ void TrayApp::ShowResult(size_t index) {
             const std::wstring host = LinkHost(link);
             content.actions.push_back(action(icons::kCopy, L"Copy link", copy(link), false, true));
             content.actions.push_back(action(icons::kOpen, L"Open anyway", [owner, link, host, warning] {
-                const std::wstring question = L"Open this link?\n\n" + host + L"\n\n" + warning;
+                const std::wstring question = L"Open this link?\n\n" + (host.empty() ? link : host) + L"\n\n" + warning;
                 if (MessageBoxW(owner, question.c_str(), L"Kodo QR Instant", MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2) != IDYES) return false;
                 return OpenWithShell(link);
             }, true, false));

@@ -33,6 +33,7 @@ add_library(kodocore STATIC
     src/core/history.cpp
     src/core/hotkey.cpp
     src/core/image.cpp
+    src/core/link.cpp
     src/core/paths.cpp
     src/core/payload.cpp
     src/core/png.cpp
@@ -43,7 +44,7 @@ add_library(kodocore STATIC
 target_include_directories(kodocore PUBLIC src)
 # ZXing's internal headers (the QR writer) are included as system headers.
 target_include_directories(kodocore SYSTEM PRIVATE ${KODO_ZXING_SOURCE}/core/src)
-target_link_libraries(kodocore PUBLIC user32 advapi32 shell32 ole32 shlwapi windowscodecs PRIVATE ZXing::ZXing)
+target_link_libraries(kodocore PUBLIC user32 advapi32 shell32 ole32 shlwapi windowscodecs normaliz PRIVATE ZXing::ZXing)
 
 add_executable(Kodo WIN32
     src/app/camera_window.cpp
