@@ -5,10 +5,13 @@
 
 #include <windows.h>
 
+#include <icu.h>
+
 #include <algorithm>
 #include <cstdint>
 #include <cwctype>
 #include <optional>
+#include <set>
 #include <vector>
 
 namespace kodo {
@@ -19,122 +22,6 @@ bool IsDigit(wchar_t c) { return c >= L'0' && c <= L'9'; }
 bool IsSlash(wchar_t c) { return c == L'/' || c == L'\\'; }  // the same to browsers
 bool IsAsciiText(std::wstring_view text) {
     return std::all_of(text.begin(), text.end(), [](wchar_t c) { return c < 0x80; });
-}
-
-// --- Punycode (RFC 3492) ---------------------------------------------------------
-
-constexpr uint32_t kBase = 36, kTMin = 1, kTMax = 26, kSkew = 38, kDamp = 700, kInitialBias = 72, kInitialN = 128;
-
-uint32_t Adapt(uint32_t delta, uint32_t count, bool first) {
-    delta = first ? delta / kDamp : delta / 2;
-    delta += delta / count;
-    uint32_t k = 0;
-    for (; delta > (kBase - kTMin) * kTMax / 2; k += kBase) delta /= kBase - kTMin;
-    return k + (kBase - kTMin + 1) * delta / (delta + kSkew);
-}
-
-uint32_t Threshold(uint32_t k, uint32_t bias) { return k <= bias ? kTMin : k >= bias + kTMax ? kTMax : k - bias; }
-
-std::u32string ToCodePoints(std::wstring_view text) {
-    std::u32string result;
-    for (size_t i = 0; i < text.size(); ++i) {
-        if (IS_HIGH_SURROGATE(text[i]) && i + 1 < text.size() && IS_LOW_SURROGATE(text[i + 1])) {
-            result += static_cast<char32_t>(0x10000 + ((text[i] - 0xD800) << 10) + (text[i + 1] - 0xDC00));
-            ++i;
-        } else {
-            result += static_cast<char32_t>(text[i]);
-        }
-    }
-    return result;
-}
-
-std::wstring FromCodePoints(const std::u32string& text) {
-    std::wstring result;
-    for (const char32_t c : text) {
-        if (c >= 0x10000) {
-            result += static_cast<wchar_t>(0xD800 + ((c - 0x10000) >> 10));
-            result += static_cast<wchar_t>(0xDC00 + ((c - 0x10000) & 0x3FF));
-        } else {
-            result += static_cast<wchar_t>(c);
-        }
-    }
-    return result;
-}
-
-// "münchen" to "xn--mnchen-3ya". A label is at most 63 characters, so nothing
-// overflows for one that can exist; longer ones are cut by the caller.
-std::wstring EncodeLabel(std::wstring_view label) {
-    if (IsAsciiText(label)) return std::wstring(label);
-    const std::u32string input = ToCodePoints(label);
-    std::wstring output = L"xn--";
-    for (const char32_t c : input) {
-        if (c < 0x80) output += static_cast<wchar_t>(c);
-    }
-    const uint32_t basic = static_cast<uint32_t>(output.size() - 4);
-    if (basic > 0) output += L'-';
-    uint32_t n = kInitialN, delta = 0, bias = kInitialBias;
-    for (uint32_t handled = basic; handled < input.size();) {
-        uint32_t next = UINT32_MAX;
-        for (const char32_t c : input) {
-            if (c >= n) next = std::min(next, static_cast<uint32_t>(c));
-        }
-        delta += (next - n) * (handled + 1);
-        n = next;
-        for (const char32_t c : input) {
-            if (c < n) ++delta;
-            if (c != n) continue;
-            uint32_t q = delta;
-            for (uint32_t k = kBase;; k += kBase) {
-                const uint32_t t = Threshold(k, bias);
-                const uint32_t digit = q < t ? q : t + (q - t) % (kBase - t);
-                output += static_cast<wchar_t>(digit < 26 ? L'a' + digit : L'0' + digit - 26);
-                if (q < t) break;
-                q = (q - t) / (kBase - t);
-            }
-            bias = Adapt(delta, handled + 1, handled == basic);
-            delta = 0;
-            ++handled;
-        }
-        ++delta;
-        ++n;
-    }
-    return output;
-}
-
-// The part after "xn--"; nothing when it isn't Punycode.
-std::optional<std::wstring> DecodeLabel(std::wstring_view encoded) {
-    std::u32string output;
-    if (const size_t dash = encoded.rfind(L'-'); dash != std::wstring_view::npos) {
-        for (const wchar_t c : encoded.substr(0, dash)) output += static_cast<char32_t>(c);
-        encoded.remove_prefix(dash + 1);
-    }
-    uint32_t n = kInitialN, bias = kInitialBias;
-    uint64_t i = 0;
-    for (size_t at = 0; at < encoded.size();) {
-        const uint64_t before = i;
-        uint64_t weight = 1;
-        for (uint32_t k = kBase;; k += kBase) {
-            if (at == encoded.size()) return std::nullopt;
-            const wchar_t c = encoded[at++];
-            const uint32_t digit = c >= L'a' && c <= L'z' ? c - L'a' : IsDigit(c) ? c - L'0' + 26 : kBase;
-            if (digit == kBase) return std::nullopt;
-            i += digit * weight;
-            const uint32_t t = Threshold(k, bias);
-            if (digit < t) break;
-            weight *= kBase - t;
-            if (i > UINT32_MAX || weight > UINT32_MAX) return std::nullopt;
-        }
-        const uint32_t count = static_cast<uint32_t>(output.size()) + 1;
-        if (i - before > UINT32_MAX) return std::nullopt;
-        bias = Adapt(static_cast<uint32_t>(i - before), count, before == 0);
-        if (i / count > 0x10FFFF - n) return std::nullopt;
-        n += static_cast<uint32_t>(i / count);
-        i %= count;
-        if (n >= 0xD800 && n <= 0xDFFF) return std::nullopt;
-        output.insert(output.begin() + static_cast<std::ptrdiff_t>(i), static_cast<char32_t>(n));
-        ++i;
-    }
-    return FromCodePoints(output);
 }
 
 // --- International names -------------------------------------------------------------
@@ -150,39 +37,43 @@ std::wstring Normalize(NORM_FORM form, const std::wstring& text) {
     return result;
 }
 
-// Characters browsers drop from a host: soft hyphens, zero-width spaces,
-// variation selectors.
-bool IsIgnored(wchar_t c) {
-    return c == 0x00AD || c == 0x034F || c == 0x200B || c == 0x2060 || c == 0xFEFF || (c >= 0x180B && c <= 0x180D) ||
-           (c >= 0xFE00 && c <= 0xFE0F);
+// ICU, the library browsers use for this too (UTS #46), comes with Windows.
+const UIDNA* Idna() {
+    static const UIDNA* idna = [] {
+        UErrorCode error = U_ZERO_ERROR;
+        return uidna_openUTS46(UIDNA_CHECK_BIDI | UIDNA_CHECK_CONTEXTJ | UIDNA_NONTRANSITIONAL_TO_ASCII | UIDNA_NONTRANSITIONAL_TO_UNICODE,
+                               &error);
+    }();
+    return idna;
 }
 
-// Full-width letters and dots to plain ones, upper case to lower. Empty for
-// text that isn't valid Unicode.
-std::wstring MapHost(std::wstring host) {
-    std::erase_if(host, IsIgnored);
-    for (auto& c : host) {
-        if (c == 0x3002) c = L'.';  // 。, which stays itself in NFKC
-    }
-    host = Normalize(NormalizationKC, host);
-    if (host.empty()) return {};
-    std::wstring lower(host.size(), L'\0');
-    LCMapStringEx(LOCALE_NAME_INVARIANT, LCMAP_LOWERCASE, host.data(), static_cast<int>(host.size()), lower.data(),
-                  static_cast<int>(lower.size()), nullptr, nullptr, 0);
-    lower = Normalize(NormalizationKC, lower);
-    for (auto& c : lower) {
-        if (c == 0x3002) c = L'.';  // from ｡
-    }
-    return lower;
+// "MÜNCHEN.de" to "xn--mnchen-3ya.de", or back with uidna_nameToUnicode:
+// full-width letters and dots become plain ones, upper case lower, and
+// invisible characters go. Nothing for a name browsers refuse.
+std::optional<std::wstring> ConvertHost(const std::wstring& host, decltype(&uidna_nameToASCII) convert) {
+    // Browsers let these be.
+    constexpr uint32_t kAccepted = UIDNA_ERROR_EMPTY_LABEL | UIDNA_ERROR_LABEL_TOO_LONG | UIDNA_ERROR_DOMAIN_NAME_TOO_LONG |
+                                   UIDNA_ERROR_LEADING_HYPHEN | UIDNA_ERROR_TRAILING_HYPHEN | UIDNA_ERROR_HYPHEN_3_4;
+    if (!Idna() || host.size() > 4000) return std::nullopt;
+    std::wstring result(host.size() * 8 + 64, L'\0');
+    UIDNAInfo info = UIDNA_INFO_INITIALIZER;
+    UErrorCode error = U_ZERO_ERROR;
+    const int32_t size = convert(Idna(), reinterpret_cast<const UChar*>(host.data()), static_cast<int32_t>(host.size()),
+                                 reinterpret_cast<UChar*>(result.data()), static_cast<int32_t>(result.size()), &info, &error);
+    if (U_FAILURE(error) || size < 0 || size > static_cast<int32_t>(result.size()) || (info.errors & ~kAccepted) != 0) return std::nullopt;
+    result.resize(static_cast<size_t>(size));
+    return result;
 }
 
-bool IsForbidden(wchar_t c) {
-    if (c <= 0x20 || c == 0x7F) return true;
-    if (c < 0x80) return wcschr(L"#/:<>?@[\\]^|%", c) != nullptr;
-    // Unpaired or broken text, invisible marks and those that turn it around.
-    return c <= 0x9F || c == 0xFFFD || (c >= 0x200E && c <= 0x200F) || (c >= 0x2028 && c <= 0x202E) || (c >= 0x2061 && c <= 0x206F) ||
-           (c >= 0xE000 && c <= 0xF8FF);
+// Whether a label written as "xn--..." stands for a proper name. Browsers
+// differ on those that don't.
+bool IsProperCode(const std::wstring& label) {
+    const auto name = ConvertHost(label, uidna_nameToUnicode);
+    if (!name || name->empty() || IsAsciiText(*name)) return false;
+    return ConvertHost(*name, uidna_nameToASCII) == label;
 }
+
+bool IsForbidden(wchar_t c) { return c <= 0x20 || c == 0x7F || (c < 0x80 && wcschr(L"#/:<>?@[\\]^|%", c) != nullptr); }
 
 std::vector<std::wstring> SplitLabels(const std::wstring& host) {
     std::vector<std::wstring> labels;
@@ -195,9 +86,10 @@ std::vector<std::wstring> SplitLabels(const std::wstring& host) {
     }
 }
 
-// Names worth imitating with an accent ("pаypál"). In other names accents are
-// just how the name is written.
-bool ImitatesKnownName(const std::wstring& label) {
+// Whether a word is a name worth imitating with an accent ("pаypál"). In other
+// names accents are just how the name is written.
+bool ImitatesKnownName(const std::wstring& word) {
+    if (IsAsciiText(word)) return false;
     static constexpr const wchar_t* kKnown[] = {
         L"adobe", L"airbnb", L"aliexpress", L"amazon", L"apple", L"bbva", L"binance", L"booking", L"caixabank", L"coinbase",
         L"correos", L"discord", L"dhl", L"dropbox", L"ebay", L"facebook", L"fedex", L"github", L"gmail", L"google", L"icloud",
@@ -205,7 +97,7 @@ bool ImitatesKnownName(const std::wstring& label) {
         L"roblox", L"santander", L"spotify", L"steam", L"telegram", L"tiktok", L"twitch", L"twitter", L"visa", L"whatsapp",
         L"yahoo", L"youtube"};
     std::wstring plain;
-    for (const wchar_t c : Normalize(NormalizationKD, label)) {
+    for (const wchar_t c : Normalize(NormalizationKD, word)) {
         if (c >= 0x0300 && c <= 0x036F) continue;
         switch (c) {
             case 0x0131: plain += L'i'; break;  // ı
@@ -215,14 +107,22 @@ bool ImitatesKnownName(const std::wstring& label) {
             case 0x0127: plain += L'h'; break;  // ħ
             case 0x0167: plain += L't'; break;  // ŧ
             case 0x0138: plain += L'k'; break;  // ĸ
+            case 0x0253: plain += L'b'; break;  // ɓ
+            case 0x0254: plain += L'o'; break;  // ɔ
+            case 0x0256: case 0x0257: plain += L'd'; break;  // ɖ, ɗ
+            case 0x025B: plain += L'e'; break;  // ɛ
+            case 0x0269: plain += L'i'; break;  // ɩ
             default: plain += c;
         }
     }
-    size_t start = 0;
-    while (start <= plain.size()) {
-        const size_t end = std::min(plain.find(L'-', start), plain.size());
-        const std::wstring_view word = std::wstring_view(plain).substr(start, end - start);
-        if (std::any_of(std::begin(kKnown), std::end(kKnown), [&](const wchar_t* name) { return word == name; })) return true;
+    return std::any_of(std::begin(kKnown), std::end(kKnown), [&](const wchar_t* name) { return plain == name; });
+}
+
+// The accent has to be in the known name itself: "visa-españa" is ordinary.
+bool HasImitation(const std::wstring& label) {
+    for (size_t start = 0; start < label.size();) {
+        const size_t end = std::min(label.find(L'-', start), label.size());
+        if (ImitatesKnownName(label.substr(start, end - start))) return true;
         start = end + 1;
     }
     return false;
@@ -238,51 +138,95 @@ bool AllLookLatin(const std::wstring& label) {
     return std::all_of(label.begin(), label.end(), [](wchar_t c) { return c < 0x80 || wcschr(kLookalikes, c) != nullptr; });
 }
 
-// Whether a label (in its own letters) could be taken for another one. A name
-// in one alphabet is ordinary; Japanese, Chinese and Korean mix with Latin.
-bool IsMisleading(const std::wstring& label, bool internationalTld) {
-    if (IsAsciiText(label)) return false;
-    for (size_t i = 0; i < label.size(); ++i) {
-        const wchar_t c = label[i];
-        // Letters of phonetic alphabets ("ɡ", "ɑ"), but not the "ə" of Azerbaijani.
-        if ((c >= 0x0250 && c <= 0x02AF && c != 0x0259) || (c >= 0x1D00 && c <= 0x1DBF) || (c >= 0x2C60 && c <= 0x2C7F) ||
-            (c >= 0xA720 && c <= 0xA7FF) || (c >= 0xAB30 && c <= 0xAB6F)) {
+bool IsLetterOrDigit(wchar_t c) { return c < 0x80 && std::iswalnum(c); }
+
+// "com" or "es": the end of a name people know.
+bool LooksLikeTld(const std::wstring& word) {
+    static constexpr const wchar_t* kTlds[] = {
+        L"com", L"net", L"org", L"info", L"biz", L"gov", L"edu", L"gob", L"app", L"dev", L"shop", L"online", L"site", L"store",
+        L"ai", L"ar", L"at", L"au", L"be", L"bo", L"br", L"ca", L"cat", L"cc", L"ch", L"cl", L"cn", L"co", L"cz", L"de", L"dk",
+        L"ec", L"es", L"eu", L"fi", L"fr", L"gg", L"gl", L"gr", L"hk", L"hu", L"ie", L"in", L"io", L"it", L"jp", L"kr", L"me",
+        L"mx", L"nl", L"no", L"nz", L"pe", L"ph", L"pl", L"pt", L"ro", L"ru", L"se", L"sg", L"th", L"tr", L"tv", L"tw", L"ua",
+        L"uk", L"us", L"uy", L"ve", L"vn", L"za"};
+    return std::any_of(std::begin(kTlds), std::end(kTlds), [&](const wchar_t* tld) { return word == tld; });
+}
+
+// Japanese and Chinese letters that look like a slash or a dot, where they
+// make a name seem to end: "google.comノlogin.evil.example". Among their own,
+// as in "eノート", they are ordinary.
+bool HasFalseEnd(const std::wstring& label, bool first) {
+    static constexpr wchar_t kSlashes[] = L"\u30CE\u30F3\u30BD\u30BE\u3033\u4E36\u4E3F\u4E00\u30FC";
+    for (size_t i = 1; i + 1 < label.size(); ++i) {
+        const bool dot = label[i] == 0x30FB;
+        if (!dot && !wcschr(kSlashes, label[i])) continue;
+        size_t before = i, after = i + 1;
+        while (before > 0 && IsLetterOrDigit(label[before - 1])) --before;
+        while (after < label.size() && IsLetterOrDigit(label[after])) ++after;
+        if (dot) {
+            if (before < i && LooksLikeTld(label.substr(i + 1, after - i - 1))) return true;
+        } else if (before < i && (after > i + 1 || (!first && before == 0 && LooksLikeTld(label.substr(0, i))))) {
             return true;
         }
-        if (c >= 0x0300 && c <= 0x036F) return true;  // marks that make no letter of their own
-        // Symbols, some of which look like a slash or a dot. Letters have
-        // their alphabet; what follows is the punctuation names do use.
-        WORD type = 0;
-        GetStringTypeW(CT_CTYPE1, &c, 1, &type);
-        const bool letter = (type & (C1_ALPHA | C1_DIGIT)) != 0;
-        const bool catalan = c == 0x00B7 && i > 0 && i + 1 < label.size() && label[i - 1] == L'l' && label[i + 1] == L'l';
-        const bool japanese = c == 0x30FB || c == 0x30FC || (c >= 0x3005 && c <= 0x3007);
-        if (c >= 0x80 && !letter && !catalan && !japanese && (c & 0xF800) != 0xD800) {
-            WORD kind = 0;
-            GetStringTypeW(CT_CTYPE3, &c, 1, &kind);
-            if (!(kind & (C3_NONSPACING | C3_DIACRITIC | C3_VOWELMARK))) return true;
-        }
     }
-    wchar_t scripts[256]{};
-    if (GetStringScripts(0, label.data(), static_cast<int>(label.size()), scripts, static_cast<int>(std::size(scripts))) <= 0) return true;
+    return false;
+}
+
+// Letters made for writing sounds, which look like others ("ɡ", "ɑ"), but not
+// those some languages use: "ə" in Azerbaijani, "ɛ" and "ɔ" in West Africa.
+bool IsPhonetic(uint32_t c) {
+    if (c >= 0x0250 && c <= 0x02AF) return !wcschr(L"\u0253\u0254\u0256\u0257\u0259\u025B\u0263\u0269\u028B", static_cast<wchar_t>(c));
+    return (c >= 0x1D00 && c <= 0x1DBF) || (c >= 0x2C60 && c <= 0x2C7F) || (c >= 0xA720 && c <= 0xA7FF) || (c >= 0xAB30 && c <= 0xAB6F);
+}
+
+// The punctuation that names do have.
+bool IsUsualMark(const std::wstring& label, size_t i) {
+    const wchar_t c = label[i];
+    if (c == 0x00B7) return i > 0 && i + 1 < label.size() && label[i - 1] == L'l' && label[i + 1] == L'l';  // Catalan
+    return c == 0x200C || c == 0x200D ||                    // joiners, which ICU only lets where they show
+           (c >= 0x02BB && c <= 0x02BC) ||                  // ʻokina
+           c == 0x05F3 || c == 0x05F4 || c == 0x0F0B ||     // Hebrew and Tibetan
+           c == 0x30FB || c == 0x30FC || (c >= 0x3005 && c <= 0x3007) || (c >= 0x3031 && c <= 0x3035);  // Japanese
+}
+
+// ☕ or 👍, but not those that look like a letter or a dash.
+bool IsPicture(uint32_t c) {
+    return c >= 0x2600 && c != 0x3030 && c != 0x303D && (c < 0x2795 || c > 0x2797) && (c < 0x1F100 || c > 0x1F1E5) &&
+           (u_hasBinaryProperty(static_cast<UChar32>(c), UCHAR_EMOJI) || u_hasBinaryProperty(static_cast<UChar32>(c), UCHAR_EMOJI_MODIFIER));
+}
+
+// Whether a label (in its own letters) could be taken for another one. A name
+// in one alphabet is ordinary; Japanese, Chinese and Korean mix with Latin.
+bool IsMisleading(const std::wstring& label, bool first, bool internationalTld) {
+    if (IsAsciiText(label)) return false;
+    if (HasFalseEnd(label, first)) return true;
     bool latin = false, eastAsian = false;
-    int others = 0;
-    std::wstring_view list = scripts;
-    while (!list.empty()) {
-        const std::wstring_view script = list.substr(0, list.find(L';'));
-        list.remove_prefix(std::min(list.size(), script.size() + 1));
-        if (script == L"Latn") {
-            latin = true;
-        } else if (script == L"Hani" || script == L"Hira" || script == L"Kana" || script == L"Hang" || script == L"Bopo") {
-            eastAsian = true;
-        } else if (!script.empty()) {
-            ++others;
+    std::set<UScriptCode> others;
+    for (size_t i = 0; i < label.size(); ++i) {
+        const size_t at = i;
+        uint32_t c = label[i];
+        if (IS_HIGH_SURROGATE(label[i]) && i + 1 < label.size() && IS_LOW_SURROGATE(label[i + 1])) {
+            ++i;
+            c = 0x10000 + ((c - 0xD800) << 10) + (label[i] - 0xDC00);
+        }
+        if (IsPhonetic(c)) return true;
+        if (c >= 0x0300 && c <= 0x036F) return true;  // marks that make no letter of their own
+        if (c >= 0x80 && !IsUsualMark(label, at) && !IsPicture(c)) {
+            // Symbols, some of which look like a slash or a dot, and marks
+            // that aren't letters.
+            constexpr uint32_t kLetters = U_GC_LU_MASK | U_GC_LL_MASK | U_GC_LT_MASK | U_GC_LO_MASK | U_GC_LM_MASK | U_GC_M_MASK | U_GC_ND_MASK;
+            if (!(U_MASK(u_charType(static_cast<UChar32>(c))) & kLetters) || (c >= 0x02B0 && c <= 0x02FF)) return true;
+        }
+        UErrorCode error = U_ZERO_ERROR;
+        switch (const UScriptCode script = uscript_getScript(static_cast<UChar32>(c), &error)) {
+            case USCRIPT_COMMON: case USCRIPT_INHERITED: break;
+            case USCRIPT_LATIN: latin = true; break;
+            case USCRIPT_HAN: case USCRIPT_HIRAGANA: case USCRIPT_KATAKANA: case USCRIPT_HANGUL: case USCRIPT_BOPOMOFO: eastAsian = true; break;
+            default: others.insert(script);
         }
     }
-    if (others > 1 || (others == 1 && (latin || eastAsian))) return true;
-    if (others == 0 && !latin && !eastAsian) return true;  // symbols only
-    if (others == 1) return !internationalTld && AllLookLatin(label);
-    return !eastAsian && ImitatesKnownName(label);
+    if (others.size() > 1 || (others.size() == 1 && (latin || eastAsian))) return true;
+    if (others.size() == 1) return !internationalTld && AllLookLatin(label);
+    return !eastAsian && HasImitation(label);
 }
 
 // --- Numeric addresses ----------------------------------------------------------------
@@ -377,7 +321,7 @@ Target ParseTarget(std::wstring_view link) {
         host.resize(colon);
     }
     if (ipv6) {
-        if (host.back() != L']' || host.find_first_not_of(L"0123456789abcdefABCDEF:.", 1) != host.size() - 1) return target;
+        if (host.size() < 4 || host.back() != L']' || host.find_first_not_of(L"0123456789abcdefABCDEF:.", 1) != host.size() - 1) return target;
         for (auto& c : host) c = static_cast<wchar_t>(std::towlower(c));
         target.host = host;
         target.ip = true;
@@ -388,13 +332,31 @@ Target ParseTarget(std::wstring_view link) {
         target.disguised = true;
         host = PercentDecode(host);
     }
-    const auto foreign = [](const std::wstring& name) { return std::count_if(name.begin(), name.end(), [](wchar_t c) { return c >= 0x80; }); };
-    const auto written = foreign(host);
-    host = MapHost(host);
-    // Full-width letters, odd dots or invisible characters.
-    if (foreign(host) < written) target.disguised = true;
+    const auto foreign = [](const std::wstring& name) {
+        return std::count_if(name.begin(), name.end(), [](wchar_t c) { return c >= 0x80 && c != 0xFE0F; });  // ❤ may come with one of these
+    };
+    const auto written = foreign(Normalize(NormalizationC, host));
+    if (IsAsciiText(host)) {
+        for (auto& c : host) c = static_cast<wchar_t>(std::towlower(c));
+        for (const auto& label : SplitLabels(host)) {
+            if (label.starts_with(L"xn--") && !IsProperCode(label)) target.misleading = true;
+        }
+    } else {
+        auto name = ConvertHost(host, uidna_nameToASCII);
+        if (!name) return target;
+        host = std::move(*name);
+    }
     if (host.ends_with(L'.')) host.pop_back();
     if (host.empty() || std::any_of(host.begin(), host.end(), IsForbidden)) return target;
+
+    std::wstring readable = host;
+    if (host.find(L"xn--") != std::wstring::npos && !target.misleading) {
+        auto name = ConvertHost(host, uidna_nameToUnicode);
+        if (!name) return target;
+        readable = std::move(*name);
+    }
+    // Full-width letters, odd dots or invisible characters.
+    if (foreign(readable) < written) target.disguised = true;
 
     if (EndsInNumber(host)) {
         const auto address = ParseIpv4(host);
@@ -405,29 +367,12 @@ Target ParseTarget(std::wstring_view link) {
         return target;
     }
 
-    std::vector<std::wstring> labels = SplitLabels(host);
-    std::wstring readable, encoded;
-    for (auto& label : labels) {
-        if (label.starts_with(L"xn--")) {
-            auto decoded = DecodeLabel(std::wstring_view(label).substr(4));
-            // A code that doesn't stand for a proper name: browsers differ on
-            // it, so it stays as it is.
-            if (!decoded || decoded->empty() || IsAsciiText(*decoded) || MapHost(*decoded) != *decoded ||
-                std::any_of(decoded->begin(), decoded->end(), IsForbidden)) {
-                target.misleading = true;
-                continue;
-            }
-            label = std::move(*decoded);
-        }
-    }
+    const std::vector<std::wstring> labels = SplitLabels(readable);
     const bool internationalTld = !IsAsciiText(labels.back());
-    for (const auto& label : labels) {
-        const std::wstring code = EncodeLabel(label.substr(0, 1000));
-        if (IsMisleading(label, internationalTld)) target.misleading = true;
-        readable += (readable.empty() ? L"" : L".") + label;
-        encoded += (encoded.empty() ? L"" : L".") + code;
+    for (size_t i = 0; i < labels.size(); ++i) {
+        if (IsMisleading(labels[i], i == 0, internationalTld)) target.misleading = true;
     }
-    target.host = target.misleading ? encoded : readable;
+    target.host = target.misleading ? host : readable;
     return target;
 }
 

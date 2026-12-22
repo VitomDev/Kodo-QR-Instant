@@ -396,9 +396,58 @@ TEST(DoubtfulLinksAreFlagged) {
     CHECK(LinkWarning(L"https://notbit.ly.example.com").empty());
 }
 
+TEST(OrdinaryNamesOfAnyLanguageNeedNoWarning) {
+    static constexpr const wchar_t* kNames[] = {
+        L"visa-españa.es", L"amazon-españa.com", L"correos-españa.es", L"visa-brésil.com.br", L"paypal-gebühren.de",
+        L"apple-reparatur-köln.de", L"steam-schlüssel.de", L"office-möbel.de", L"büro-office-köln.de", L"booking-málaga.es",
+        L"visa-für-china.de", L"google-für-ältere.de", L"españa-visa.es", L"ñoño.es", L"pingüino.es", L"cigüeña.com",
+        L"niño-y-niña.es", L"camión.mx", L"corazón.com", L"l'été.fr", L"œuvre.fr", L"hôtel-de-ville.paris", L"garçon.fr",
+        L"noël.fr", L"col·legi.cat", L"paral·lel.barcelona", L"açúcar.com.br", L"são-paulo.br", L"coração.pt", L"città.it",
+        L"perché.it", L"faß.de", L"straße.de", L"müller-lüdenscheidt.de", L"österreich.at", L"zürich.ch", L"smørrebrød.dk",
+        L"ærø.dk", L"blåbær.no", L"ørsted.com", L"räksmörgås.se", L"älvsjö.se", L"äänekoski.fi", L"þór.is", L"ísland.is",
+        L"føroyar.fo", L"łódź.pl", L"żółw.pl", L"książka.pl", L"čeština.cz", L"příliš-žluťoučký.cz", L"ľubovňa.sk",
+        L"háček.sk", L"magyarország-győr.hu", L"árvíztűrő.hu", L"română-știri.ro", L"čevapčići.hr", L"škola.si",
+        L"đurđevac.hr", L"šķūnis.lv", L"ąžuolas.lt", L"õhtuleht.ee", L"ışık.com.tr", L"öğrenci.com.tr", L"çiçek.com.tr",
+        L"şeker.az", L"gəncə.az", L"malti-għarb.mt", L"ħobż.mt", L"gàidhlig.scot", L"fáilte.ie", L"cymraeg-tŷ.wales",
+        L"esperanto-ĉiuj.net", L"việtnam.vn", L"đànẵng.vn", L"phở-hà-nội.vn", L"tiếng-việt.com", L"điện-máy.vn",
+        L"nguyễn.vn", L"hawaiʻi.com", L"ʻokina.com", L"māori.nz", L"whānau.nz", L"tĩnh.com", L"eʋegbe.com", L"ɛyɛ.com",
+        L"hausa-ƙasa.com", L"ŋ.com", L"почта.com", L"россия.рф", L"мвд.рф", L"президент.рф", L"новости-дня.com",
+        L"тест.рус", L"україна.com.ua", L"їжак.укр", L"беларусь.бел", L"ћирилица.срб", L"љубав.com", L"македонија.мкд",
+        L"българия.бг", L"қазақстан.қаз", L"монгол.мон", L"ўзбекистон.com", L"ελλάδα.ελ", L"ευρώ.com", L"νερό.com",
+        L"αθήνα-νέα.gr", L"հայաստան.հայ", L"საქართველო.გე", L"თბილისი.com", L"ישראל.co.il", L"עברית.ישראל",
+        L"דואר-ישראל.com", L"צה״ל.com", L"السعودية.sa", L"موقع.وزارة-الأتصالات.مصر", L"العربية.com", L"أخبار-اليوم.com",
+        L"مثال.إختبار", L"ایران.ایران", L"نامه\u200Cای.com", L"می\u200Cخواهم.ir", L"خانه\u200Cها.com", L"پاکستان.پاکستان",
+        L"اردو.com", L"भारत.भारत", L"हिन्दी.com", L"समाचार.com", L"उदाहरण.परीक्षा", L"नेपाल.com", L"मराठी.com",
+        L"क्षेत्र.com", L"উদাহরণ.বাংলা", L"বাংলাদেশ.com", L"ঢাকা.বাংলা", L"সংবাদ.com", L"কলকাতা.ভারত", L"ਪੰਜਾਬੀ.ਭਾਰਤ",
+        L"ਅੰਮ੍ਰਿਤਸਰ.com", L"ગુજરાતી.com", L"અમદાવાદ.ભારત", L"ଓଡ଼ିଶା.com", L"தமிழ்.இந்தியா", L"சென்னை.com", L"తెలుగు.భారత్",
+        L"హైదరాబాద్.com", L"ಕನ್ನಡ.com", L"ಬೆಂಗಳೂರು.com", L"മലയാളം.com", L"കേരളം.com", L"തിരുവനന്തപുരം.com", L"සිංහල.ලංකා",
+        L"කොළඹ.ලංකා", L"ශ්\u200Dරී.ලංකා", L"ไทย.com", L"ร้านอาหาร.ไทย", L"กรุงเทพ.ไทย", L"ລາວ.ລາວ",
+        L"ວຽງຈັນ.com", L"ខ្មែរ.com", L"ភ្នំពេញ.com", L"မြန်မာ.com", L"ရန်ကုန်.com", L"မန္တလေး.com", L"ꦗꦮ.com", L"ꦧꦱꦗꦮ.com",
+        L"བོད.com", L"བོད་ཡིག.com", L"ኢትዮጵያ.com", L"አዲስአበባ.com", L"ⴰⵎⴰⵣⵉⵖ.com", L"ᏣᎳᎩ.com", L"中国.中国", L"新浪网.com",
+        L"3c数码.com", L"台灣.台灣", L"香港.香港", L"淘宝网.com", L"中文-example.com", L"例え.テスト", L"お名前.com", L"みずほ銀行.jp", L"スターバックス.jp",
+        L"東京タワー.jp", L"佐々木.jp", L"eノート.jp", L"www.eノート.jp", L"pcノート.jp", L"パソコン.jp", L"ソニー.jp", L"ノート-pc.jp", L"丸ノ内.jp",
+        L"三ノ宮.jp", L"一ノ瀬.jp", L"ジョン・スミス.jp", L"tシャツ.jp", L"www.lineノート.jp", L"コーヒーshop.jp", L"네이버.한국", L"삼성전자.com",
+        L"한국-visa.kr", L"k팝.com", L"👍.ws", L"i❤\uFE0F.ws", L"café☕.com", L"🍕.ws",
+    };
+    for (const wchar_t* name : kNames) {
+        // Also with accents and syllables in pieces, as some phones write them.
+        std::wstring pieces(4 * wcslen(name) + 16, L'\0');
+        pieces.resize(static_cast<size_t>(NormalizeString(NormalizationD, name, -1, pieces.data(), static_cast<int>(pieces.size()))) - 1);
+        for (const std::wstring& host : {std::wstring(name), pieces}) {
+            const std::wstring link = L"https://" + host + L"/";
+            // An emoji's variation selector is not part of the name.
+            std::wstring expected = name;
+            std::erase(expected, L'\uFE0F');
+            if (LinkHost(link) != expected || !LinkWarning(link).empty()) {
+                throw Failure{ToUtf8(link + L" -> " + LinkHost(link) + L" | " + LinkWarning(link))};
+            }
+        }
+    }
+}
+
 TEST(LinksAreReadAsBrowsersDo) {
     // The host browsers go to (checked against the WHATWG URL parser), and a
-    // part of the warning; "" for links that need none.
+    // part of the warning; "" for links that need none, nullptr for any.
     struct Case {
         const wchar_t* link;
         const wchar_t* host;
@@ -491,16 +540,49 @@ TEST(LinksAreReadAsBrowsersDo) {
         {L"https://paypa\u013A.com/", L"xn--paypa-b6a.com", L"look-alike letters"},
         {L"https://p\u00E1ypal-login.com/", L"xn--pypal-login-k7a.com", L"look-alike letters"},
         {L"https://paypal.com\u2044login.evil.example/", nullptr, L"look-alike letters"},
+        {L"https://p\u00E1ypal-espa\u00F1a.com/", nullptr, L"look-alike letters"},
+        {L"https://soporte-am\u00E1zon.com/", nullptr, L"look-alike letters"},
+        {L"https://xn--0880ak6aa92e.es/", L"xn--0880ak6aa92e.es", L"look-alike letters"},  // letters nobody defined
+        // Letters like a slash or a dot after what seems a whole name.
+        {L"https://google.com\u30CElogin.evil.example/", L"google.xn--comlogin-634g.evil.example", L"look-alike letters"},
+        {L"https://google.com\u30CE\u65E5\u672C.evil.example/", nullptr, L"look-alike letters"},
+        {L"https://google.com\uFF89login.evil.example/", L"google.xn--comlogin-634g.evil.example", L"look-alike letters"},
+        {L"https://paypal.com\u4E36login.evil.example/", L"paypal.xn--comlogin-yf0m.evil.example", L"look-alike letters"},
+        {L"https://apple.com\u3033login.evil.example/", nullptr, L"look-alike letters"},
+        {L"https://paypal\u30FBcom.evil.example/", L"xn--paypalcom-gl5h.evil.example", L"look-alike letters"},
+        // Invisible letters: some versions of Windows refuse them, others and
+        // browsers leave them out.
+        {L"https://google.com\u3164login.evil.example/", nullptr, nullptr},
+        {L"https://google.com\u1160login.evil.example/", nullptr, nullptr},
+        {L"https://google.com\u115Flogin.evil.example/", nullptr, nullptr},
+        {L"https://google.com\uFFA0login.evil.example/", nullptr, nullptr},
+        {L"https://google\U000E0100.com/", L"google.com", L"goes to google.com."},
+        {L"https://google\U000E01EF.com/", L"google.com", L"goes to google.com."},
+        {L"https://google\U0001D173.com/", nullptr, nullptr},
+        {L"https://google\U0001D17A.com/", nullptr, nullptr},
+        // Mapped as browsers do.
+        {L"https://\u0130stanbul.com.tr/", L"xn--istanbul-o0e.com.tr", L"look-alike letters"},
+        {L"https://STRA\u1E9EE.de/", L"stra\u00DFe.de", L""},
+        {L"https://.example.com/", L".example.com", L""},
+        {L"https://[]/", L"", L"not a valid one"},
+        {L"https://paypal\u05D5.com/", L"", L"not a valid one"},
+        {L"https://1\u05D0*.com/", L"", L"not a valid one"},
+        {L"https://\u0378.com/", L"", L"not a valid one"},
         {L"https://user@p\u0430ypal.com/", L"xn--pypal-4ve.com", L"goes to xn--pypal-4ve.com."},
     };
     for (const Case& item : kCases) {
         const std::wstring host = LinkHost(item.link);
         const std::wstring warning = LinkWarning(item.link);
-        const bool warned = *item.warning ? warning.find(item.warning) != std::wstring::npos : warning.empty();
+        const bool warned = !item.warning ? !warning.empty() : *item.warning ? warning.find(item.warning) != std::wstring::npos : warning.empty();
         if ((item.host && host != item.host) || !warned) {
             throw Failure{ToUtf8(std::wstring(item.link) + L" -> " + host + L" | " + warning)};
         }
     }
+    // As long as a code can be, and longer than any host.
+    std::wstring dashes = L"https://\u00F1";
+    for (int i = 0; i < 2000; ++i) dashes += L"-a";
+    LinkWarning(dashes + L"/");
+    CHECK(!LinkWarning(dashes + dashes + L"/").empty());
 }
 
 TEST(PercentEncodingKeepsUnicode) {
