@@ -7,7 +7,7 @@
 ;
 ; Built by build.ps1, which passes /DBuildDir=<folder with Kodo.exe>.
 
-#define AppVersion "1.2.2"
+#define AppVersion "1.3.0"
 #define AppName "Kodo QR Instant"
 #define RunKey "Software\Microsoft\Windows\CurrentVersion\Run"
 #define StartupApprovedKey "Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run"
