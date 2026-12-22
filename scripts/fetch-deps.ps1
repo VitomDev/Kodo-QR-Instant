@@ -45,21 +45,32 @@ foreach ($package in $packages) {
         throw "Hash mismatch for $($package.Name): $hash"
     }
 
+    # Extracted under another name first: a folder with the final one is whole.
+    $new = Join-Path $deps 'new'
+    if (Test-Path $new) { Remove-Item $new -Recurse -Force }
+    New-Item -ItemType Directory $new | Out-Null
     switch ($package.Kind) {
         'zip' {
             Add-Type -AssemblyName System.IO.Compression.FileSystem
-            [IO.Compression.ZipFile]::ExtractToDirectory($archive, $target)
+            [IO.Compression.ZipFile]::ExtractToDirectory($archive, $new)
         }
         'zip-flat' {
             # The archive already contains a top-level folder named like the package.
             Add-Type -AssemblyName System.IO.Compression.FileSystem
-            [IO.Compression.ZipFile]::ExtractToDirectory($archive, $deps)
+            [IO.Compression.ZipFile]::ExtractToDirectory($archive, $new)
         }
         'tar' {
             # Windows' own tar: one from Git or MSYS may come first on PATH and
-            # cannot read drive-letter paths.
-            & "$env:SystemRoot\System32\tar.exe" -xzf $archive -C $deps
+            # cannot read drive-letter paths. The wrappers for other languages
+            # aren't used, and hold symbolic links that Windows may not create.
+            & "$env:SystemRoot\System32\tar.exe" -xzf $archive -C $new --exclude "$($package.Name)/wrappers"
             if ($LASTEXITCODE -ne 0) { throw "Could not extract $archive" }
         }
+    }
+    if ($package.Kind -eq 'zip') {
+        Move-Item $new $target
+    } else {
+        Move-Item (Join-Path $new $package.Name) $target
+        Remove-Item $new -Recurse -Force
     }
 }
